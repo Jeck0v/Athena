@@ -1,11 +1,10 @@
-use super::*;
-use std::fs;
+use crate::integration::common::{athena, build_yaml, write_file};
 use tempfile::TempDir;
 
 #[test]
 fn test_single_line_comments() {
-    let temp_dir = TempDir::new().expect("Failed to create temp directory");
-    let content = r#"
+    let yaml = build_yaml(
+        r#"
 // This is a single-line comment
 DEPLOYMENT-ID COMMENT_TEST
 
@@ -17,22 +16,19 @@ IMAGE-ID "nginx:alpine"  // Inline comment
 PORT-MAPPING 80 TO 80    // Port comment
 END SERVICE
 // Comment after service
-"#;
-    
-    let ath_file = create_test_ath_file(&temp_dir, "test.ath", content);
-    let yaml = run_athena_build_and_parse(&ath_file).expect("Failed to parse YAML");
-    
-    // Verify the structure is correct despite comments
-    assert!(yaml["services"].is_mapping());
-    assert!(yaml["services"]["test_service"].is_mapping());
-    assert_eq!(yaml["services"]["test_service"]["image"].as_str().unwrap(), "nginx:alpine");
-    assert_eq!(yaml["services"]["test_service"]["ports"][0].as_str().unwrap(), "80:80");
+"#,
+    );
+
+    let service = &yaml["services"]["test_service"];
+    assert!(service.is_mapping());
+    assert_eq!(service["image"], "nginx:alpine");
+    assert_eq!(service["ports"][0], "80:80");
 }
 
 #[test]
 fn test_multi_line_comments() {
-    let temp_dir = TempDir::new().expect("Failed to create temp directory");
-    let content = r#"
+    let yaml = build_yaml(
+        r#"
 /*
  * Multi-line comment at the top
  * describing the configuration
@@ -53,87 +49,42 @@ PORT-MAPPING 8000 TO 8000
  */
 ENV-VARIABLE {{API_KEY}}
 END SERVICE
-"#;
-    
-    let ath_file = create_test_ath_file(&temp_dir, "test.ath", content);
-    let yaml = run_athena_build_and_parse(&ath_file).expect("Failed to parse YAML");
-    
-    // Verify the structure is correct despite multi-line comments
-    assert!(yaml["services"]["api"].is_mapping());
-    assert_eq!(yaml["services"]["api"]["image"].as_str().unwrap(), "python:3.11");
-    assert_eq!(yaml["services"]["api"]["ports"][0].as_str().unwrap(), "8000:8000");
-    assert_eq!(yaml["services"]["api"]["environment"][0].as_str().unwrap(), "API_KEY=${API_KEY}");
+"#,
+    );
+
+    let api = &yaml["services"]["api"];
+    assert!(api.is_mapping());
+    assert_eq!(api["image"], "python:3.11");
+    assert_eq!(api["ports"][0], "8000:8000");
+    assert_eq!(api["environment"][0], "API_KEY=${API_KEY}");
 }
 
 #[test]
 fn test_mixed_comments() {
-    let temp_dir = TempDir::new().expect("Failed to create temp directory");
-    let content = r#"
-// Single line comment
-DEPLOYMENT-ID MIXED_COMMENTS
-/* Block comment */
-
-ENVIRONMENT SECTION
-NETWORK-NAME test_network  // Inline comment
-
-SERVICES SECTION
-
-SERVICE web
-IMAGE-ID "nginx:alpine" /* inline block comment */
-PORT-MAPPING 80 TO 80
-/*
- * Dependencies section
- */
-DEPENDS-ON api // dependency comment
-END SERVICE
-
-// API service with mixed comments
-SERVICE api
-IMAGE-ID "python:3.11"
-/* Multi-line
-   comment inside
-   service block */
-PORT-MAPPING 8000 TO 8000
-ENV-VARIABLE {{DATABASE_URL}} // Database URL
-RESTART-POLICY always /* always restart */
-END SERVICE
-"#;
-    
-    let ath_file = create_test_ath_file(&temp_dir, "test.ath", content);
-    let yaml = run_athena_build_and_parse(&ath_file).expect("Failed to parse YAML");
-    
-    // Verify both services are present and configured correctly
+    let yaml = build_yaml(include_str!("../../fixtures/mixed_comments.ath"));
     assert!(yaml["services"]["web"].is_mapping());
     assert!(yaml["services"]["api"].is_mapping());
-    assert_eq!(yaml["services"]["web"]["depends_on"][0].as_str().unwrap(), "api");
-    assert_eq!(yaml["services"]["api"]["restart"].as_str().unwrap(), "always");
-    assert_eq!(yaml["networks"]["test_network"]["driver"].as_str().unwrap(), "bridge");
+    assert_eq!(yaml["services"]["web"]["depends_on"][0], "api");
+    assert_eq!(yaml["services"]["api"]["restart"], "always");
+    assert_eq!(yaml["networks"]["test_network"]["driver"], "bridge");
 }
 
 #[test]
 fn test_comments_with_complex_content() {
-    let temp_dir = TempDir::new().expect("Failed to create temp directory");
-    
-    // Use the fixture file we created
-    let fixture_content = fs::read_to_string("tests/fixtures/comments_test.ath")
-        .expect("Failed to read comments test fixture");
-    
-    let ath_file = create_test_ath_file(&temp_dir, "test.ath", &fixture_content);
-    let yaml = run_athena_build_and_parse(&ath_file).expect("Failed to parse YAML");
-    
-    // Verify complex structure with comments
+    let yaml = build_yaml(include_str!("../../fixtures/comments_test.ath"));
+
     assert!(yaml["services"]["web"].is_mapping());
     assert!(yaml["services"]["api"].is_mapping());
-    assert_eq!(yaml["services"]["web"]["depends_on"][0].as_str().unwrap(), "api");
-    assert_eq!(yaml["services"]["web"]["restart"].as_str().unwrap(), "unless-stopped");
-    assert_eq!(yaml["services"]["api"]["restart"].as_str().unwrap(), "always");
-    assert_eq!(yaml["networks"]["comments_network"]["driver"].as_str().unwrap(), "bridge");
+    assert_eq!(yaml["services"]["web"]["depends_on"][0], "api");
+    assert_eq!(yaml["services"]["web"]["restart"], "unless-stopped");
+    assert_eq!(yaml["services"]["api"]["restart"], "always");
+    assert_eq!(yaml["networks"]["comments_network"]["driver"], "bridge");
 }
 
 #[test]
 fn test_comment_edge_cases() {
-    let temp_dir = TempDir::new().expect("Failed to create temp directory");
-    let content = r#"
+    let yaml = build_yaml(
+        r#"
 // Comment with special characters: !@#$%^&*()
 DEPLOYMENT-ID EDGE_CASE_TEST
 
@@ -147,21 +98,20 @@ PORT-MAPPING 80 TO 80
 END SERVICE
 
 // Final comment with unicode: café, résumé, naïve
-"#;
-    
-    let ath_file = create_test_ath_file(&temp_dir, "test.ath", content);
-    let yaml = run_athena_build_and_parse(&ath_file).expect("Failed to parse YAML");
-    
-    // Verify parsing works with edge case comments
+"#,
+    );
+
     assert!(yaml["services"]["test"].is_mapping());
-    assert_eq!(yaml["services"]["test"]["image"].as_str().unwrap(), "nginx:alpine");
+    assert_eq!(yaml["services"]["test"]["image"], "nginx:alpine");
 }
 
 #[test]
 fn test_unclosed_comment_error() {
-    use assert_cmd::Command;
     let temp_dir = TempDir::new().expect("Failed to create temp directory");
-    let content = r#"
+    let ath_file = write_file(
+        &temp_dir,
+        "test.ath",
+        r#"
 DEPLOYMENT-ID BROKEN_TEST
 
 SERVICES SECTION
@@ -170,19 +120,17 @@ SERVICE test
 /* Unclosed comment
 IMAGE-ID "nginx:alpine"
 END SERVICE
-"#;
-    
-    let ath_file = create_test_ath_file(&temp_dir, "test.ath", content);
-    
-    let mut cmd = Command::cargo_bin("athena").expect("Failed to find athena binary");
-    let result = cmd.arg("validate")
+"#,
+    );
+
+    let output = athena()
+        .arg("validate")
         .arg(&ath_file)
         .output()
         .expect("Failed to execute command");
-    
-    // Should fail with specific comment error
-    assert!(!result.status.success());
-    let stderr = String::from_utf8_lossy(&result.stderr);
+
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("Unclosed multi-line comment"));
     assert!(stderr.contains("Multi-line comments must be closed with '*/'"));
 }

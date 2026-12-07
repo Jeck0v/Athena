@@ -1,47 +1,20 @@
-# Athena - Declarative DevOps Toolkit
+# Athena
 
-[![Rust](https://img.shields.io/badge/Rust-1.70+-orange.svg)](https://www.rust-lang.org)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-0.1.0-green.svg)](Cargo.toml)
 
-Athena is an open source CLI tool for back-end developers and DevOps engineers that turns a COBOL-inspired DSL into clean, consistent Docker Compose configurations.
+Athena turns a short, readable `.ath` file into a complete `docker-compose.yml`.
+You describe the services; Athena adds the defaults you would otherwise copy-paste
+(healthchecks, restart policies, network, labels, dependency order) and catches mistakes
+(port conflicts, unknown or circular dependencies, BUILD-ARGS missing from the Dockerfile)
+before any file is written.
 
-The goal is simple: reduce YAML noise, enforce sane defaults, and make infrastructure definitions easier to read, validate and evolve.
+One binary, no network, no state: it reads a file and writes a file.
 
-Athena focuses on correctness, clarity and automation first. Production hardening is intentionally progressive and opinionated, not magic.
+## Example
 
-## Why Athena DSL?
+`app.ath`:
 
-Writing infrastructure directly in YAML often leads to repetitive, fragile and hard to review configurations.
-
-Athena introduces a DSL designed to be explicit, readable and tooling-friendly, while remaining close to Docker concepts.
-
-### Example
-
-Instead of writing verbose YAML:
-
-```yaml
-services:
-  backend:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    ports:
-      - "8000:8000"
-    environment:
-      - DATABASE_URL=${DATABASE_URL}
-  database:
-    image: postgres:15
-    restart: always
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
-      interval: 10s
-      retries: 5
 ```
-
-You write:
-
-```athena
 DEPLOYMENT-ID MY_APP
 
 SERVICES SECTION
@@ -49,6 +22,7 @@ SERVICES SECTION
 SERVICE backend
 PORT-MAPPING 8000 TO 8000
 ENV-VARIABLE {{DATABASE_URL}}
+DEPENDS-ON database
 END SERVICE
 
 SERVICE database
@@ -56,105 +30,70 @@ IMAGE-ID postgres:15
 END SERVICE
 ```
 
-Athena expands this into a complete Docker Compose file with validated structure and consistent defaults.
+`athena build app.ath` writes (excerpt):
 
-## Quick Start
+```yaml
+services:
+  database:
+    image: postgres:15
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - pg_isready -U $${POSTGRES_USER:-postgres}
+      interval: 10s
+      retries: 5
+    restart: always
+    networks:
+    - my_app_network
+
+  backend:
+    build:              # no IMAGE-ID: built from ./Dockerfile
+      context: .
+      dockerfile: Dockerfile
+    ports:
+    - 8000:8000
+    environment:
+    - DATABASE_URL=${DATABASE_URL}
+    depends_on:
+    - database
+    restart: unless-stopped
+```
+
+Everything Athena adds is in the output: review it, commit it, run `docker compose up`.
+The same `.ath` always produces the same bytes.
+
+## Installation
+
+Requires [Rust](https://rustup.rs/) (stable).
 
 ```bash
 git clone https://github.com/Jeck0v/Athena
-cd athena
+cd Athena
 cargo install --path .
-
-athena build deploy.ath
 ```
+
+Windows: same commands in PowerShell, or `.\build.ps1 install` (see [README-Windows.md](README-Windows.md)).
 
 ## Usage
 
 ```bash
-athena build deploy.ath                 # Generate docker-compose.yml
-athena build deploy.ath -o custom.yml   # Custom output file
-athena validate deploy.ath              # Validate syntax only
-athena info                             # Show DSL information
-athena info --examples                  # Show usage examples
-athena info --directives                # Show all directives
+athena build app.ath              # write docker-compose.yml
+athena build app.ath -o prod.yml  # choose the output file
+athena validate app.ath           # run every check, write nothing
+athena info --directives          # list the DSL directives
 ```
 
-If no file is specified, Athena looks for a `.ath` file in the current directory.
-
-## What Athena Handles
-
-- **Service type detection** - recognizes Database, Cache, WebApp and Proxy patterns from the image name
-- **Healthchecks** - generates appropriate healthchecks per service type with tuned intervals
-- **Restart policies** - `always` for databases and caches, `unless-stopped` for applications
-- **Network isolation** - automatic bridge network shared across services
-- **Dependency ordering** - services are sorted topologically in the output
-- **Dockerfile fallback** - no image specified means Athena looks for a Dockerfile
-- **Resource limits** - CPU and memory constraints via `RESOURCE-LIMITS`
-- **Metadata labels** - every service is tagged with project, type and generation date
-- **Docker Swarm** - replicas, update config and overlay networks when needed
-
-Everything Athena adds is visible in the generated output. No hidden behavior.
-
-## Error Handling
-
-Athena provides precise parser errors with line and column information, visual context and actionable suggestions.
-
-```
-Error: Parse error at line 8, column 1: Missing 'END SERVICE' statement
-   |
- 8 | # Missing END SERVICE
-   | ^ Error here
-
-Suggestion: Each SERVICE block must be closed with 'END SERVICE'
-```
-
-Validation also catches port conflicts, invalid service references and circular dependencies before any file is generated.
-
-See [Error Handling documentation](docs/ERROR_HANDLING.md) for the full reference.
-
-## DSL Reference
-
-| Directive | Example |
-|---|---|
-| `DEPLOYMENT-ID` | `DEPLOYMENT-ID my_project` |
-| `VERSION-ID` | `VERSION-ID 1.0.0` |
-| `NETWORK-NAME` | `NETWORK-NAME app_network` |
-| `IMAGE-ID` | `IMAGE-ID postgres:15` |
-| `PORT-MAPPING` | `PORT-MAPPING 8080 TO 80` |
-| `ENV-VARIABLE` | `ENV-VARIABLE {{DATABASE_URL}}` |
-| `COMMAND` | `COMMAND "npm start"` |
-| `VOLUME-MAPPING` | `VOLUME-MAPPING "./data" TO "/app/data"` |
-| `DEPENDS-ON` | `DEPENDS-ON database` |
-| `HEALTH-CHECK` | `HEALTH-CHECK "curl -f http://localhost/health"` |
-| `RESTART-POLICY` | `RESTART-POLICY always` |
-| `RESOURCE-LIMITS` | `RESOURCE-LIMITS CPU "0.5" MEMORY "512M"` |
-| `REPLICAS` | `REPLICAS 3` |
-
-Full syntax documentation: [DSL Reference](docs/DSL_REFERENCE.md)
+With no file given, Athena uses the single `.ath` file in the current directory.
+It refuses to overwrite a `docker-compose.yml` it did not generate.
 
 ## Documentation
 
-- [DSL Reference](docs/DSL_REFERENCE.md) - complete syntax and directives
-- [Error Handling](docs/ERROR_HANDLING.md) - error system and validation rules
-- [Architecture](docs/ARCHITECTURE.md) - project structure and design
-- [Features](docs/FEATURES.md) - detailed feature documentation
-- [Examples](docs/EXAMPLES.md) - example configurations
-- [Testing](docs/TESTING.md) - test suite and conventions
-- [Development](docs/DEVELOPMENT.md) - contributing and development workflow
-- [Installation](docs/INSTALLATION.md) - installation options
-
-## Design Principles
-
-Athena is opinionated but transparent. Everything it adds is explicit in the generated output.
-
-Defaults are meant to be reasonable starting points, not final production guarantees. You are expected to review and adapt the output to your actual deployment constraints.
-
-Athena does not hide Docker. It reduces friction around it.
+- [DSL Reference](docs/DSL_REFERENCE.md): every directive, Docker Swarm included
+- [Features](docs/FEATURES.md): what Athena adds and checks
+- [Examples](examples/): ready-to-build `.ath` files
+- [Error Handling](docs/ERROR_HANDLING.md) · [Installation](docs/INSTALLATION.md) · [Development](docs/DEVELOPMENT.md)
+- [Architecture](docs/ARCHITECTURE.md) · [Testing](docs/TESTING.md) · [Decisions (ADR)](docs/adr/)
 
 ## License
 
-MIT License. See [LICENSE](LICENSE) for details.
-
----
-
-Built with ❤️ using Rust | Make DevOps great again.
+MIT. See [LICENSE](LICENSE).

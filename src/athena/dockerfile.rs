@@ -1,105 +1,30 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
-use std::fs;
-use std::path::Path;
 
-use crate::athena::error::{AthenaError, AthenaResult};
+/// File name Compose builds from (`build.dockerfile`), next to the compose file.
+pub const DOCKERFILE: &str = "Dockerfile";
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct DockerfileArg {
-    pub name: String,
-    pub default_value: Option<String>,
-    pub line_number: usize,
+/// Names declared by `ARG` instructions. As in Docker, the keyword is case-insensitive
+/// and one instruction may declare several `NAME[=value]` pairs.
+fn arg_names(dockerfile: &str) -> BTreeSet<&str> {
+    let instructions = dockerfile.lines().filter_map(arg_instruction);
+    instructions.flat_map(parse_arg_line).collect()
 }
 
-#[derive(Debug, Clone)]
-pub struct DockerfileAnalysis {
-    pub args: Vec<DockerfileArg>,
-    pub dockerfile_path: String,
+/// The text after the keyword, if `line` is an `ARG` instruction.
+fn arg_instruction(line: &str) -> Option<&str> {
+    let (keyword, pairs) = line.trim().split_once(char::is_whitespace)?;
+    keyword.eq_ignore_ascii_case("ARG").then_some(pairs)
 }
 
-/// Parse Dockerfile and extract ARG declarations.
-pub fn analyze_dockerfile<P: AsRef<Path>>(dockerfile_path: P) -> AthenaResult<DockerfileAnalysis> {
-    let path_str = dockerfile_path.as_ref().to_string_lossy().to_string();
-
-    if !dockerfile_path.as_ref().exists() {
-        return Err(AthenaError::config_error(format!(
-            "Dockerfile not found: {path_str}. CREATE-ARGS validation requires a Dockerfile to be present."
-        )));
-    }
-
-    let content = fs::read_to_string(&dockerfile_path).map_err(|e| {
-        AthenaError::config_error(format!("Failed to read Dockerfile '{path_str}': {e}"))
-    })?;
-
-    let args = extract_arg_declarations(&content)?;
-
-    Ok(DockerfileAnalysis {
-        args,
-        dockerfile_path: path_str,
-    })
-}
-
-/// Extract ARG declarations from Dockerfile content.
-fn extract_arg_declarations(content: &str) -> AthenaResult<Vec<DockerfileArg>> {
-    let mut args = Vec::new();
-
-    for (line_number, line) in content.lines().enumerate() {
-        let trimmed = line.trim();
-
-        // Skip comments and empty lines
-        if trimmed.starts_with('#') || trimmed.is_empty() {
-            continue;
-        }
-
-        // Look for ARG instructions
-        if let Some(arg_line) = trimmed.strip_prefix("ARG ") {
-            if let Some(dockerfile_arg) = parse_arg_line(arg_line, line_number + 1)? {
-                args.push(dockerfile_arg);
-            }
-        }
-        // Handle bare "ARG" without a name (Dockerfile syntax error, skip gracefully)
-    }
-
-    Ok(args)
-}
-
-/// Parse a single ARG line from Dockerfile.
-fn parse_arg_line(arg_line: &str, line_number: usize) -> AthenaResult<Option<DockerfileArg>> {
-    let arg_line = arg_line.trim();
-
-    if let Some(eq_pos) = arg_line.find('=') {
-        let name = arg_line[..eq_pos].trim().to_string();
-        let default_value = arg_line[eq_pos + 1..].trim();
-
-        if !is_valid_arg_name(&name) {
-            return Err(AthenaError::config_error(format!(
-                "Invalid ARG name '{name}' at line {line_number} in Dockerfile"
-            )));
-        }
-
-        let cleaned_default = strip_quotes(default_value);
-
-        Ok(Some(DockerfileArg {
-            name,
-            default_value: Some(cleaned_default),
-            line_number,
-        }))
-    } else {
-        let name = arg_line.to_string();
-
-        if !is_valid_arg_name(&name) {
-            return Err(AthenaError::config_error(format!(
-                "Invalid ARG name '{name}' at line {line_number} in Dockerfile"
-            )));
-        }
-
-        Ok(Some(DockerfileArg {
-            name,
-            default_value: None,
-            line_number,
-        }))
-    }
+/// Names of the `NAME[=value]` pairs of one `ARG` instruction.
+/// shortcut: splits on whitespace, so a quoted default with spaces adds junk tokens
+/// (invalid ones are dropped); parse quotes if a real Dockerfile trips on it.
+fn parse_arg_line(pairs: &str) -> impl Iterator<Item = &str> {
+    pairs
+        .split_whitespace()
+        .map(|pair| pair.split_once('=').map_or(pair, |(name, _)| name))
+        .filter(|name| is_valid_arg_name(name))
 }
 
 /// Validate if an ARG name follows Docker conventions.
@@ -118,224 +43,110 @@ fn is_valid_arg_name(name: &str) -> bool {
     chars.all(|c| c.is_alphanumeric() || c == '_')
 }
 
-/// Strip surrounding quotes (single or double) from a value.
-fn strip_quotes(value: &str) -> String {
-    let trimmed = value.trim();
-
-    if let Some(inner) = trimmed.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
-        return inner.to_string();
-    }
-
-    if let Some(inner) = trimmed.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')) {
-        return inner.to_string();
-    }
-
-    trimmed.to_string()
-}
-
-/// Validate BUILD-ARGS against Dockerfile ARGs.
+/// One message per BUILD-ARG that the Dockerfile does not declare.
+#[must_use]
 pub fn validate_build_args_against_dockerfile(
-    build_args: &std::collections::HashMap<String, String>,
-    dockerfile_analysis: &DockerfileAnalysis,
+    build_args: &BTreeMap<String, String>,
+    dockerfile: &str,
 ) -> Vec<String> {
-    let mut warnings = Vec::new();
+    let declared = arg_names(dockerfile);
+    let unknown = build_args
+        .keys()
+        .filter(|name| !declared.contains(name.as_str()));
+    unknown
+        .map(|name| unknown_arg_message(name, &declared))
+        .collect()
+}
 
-    let available_args: HashSet<String> = dockerfile_analysis
-        .args
+fn unknown_arg_message(name: &str, declared: &BTreeSet<&str>) -> String {
+    let mut message = format!("BUILD-ARG '{name}' not found in the {DOCKERFILE}");
+    if !declared.is_empty() {
+        let available: Vec<&str> = declared.iter().copied().collect();
+        let _ = write!(
+            message,
+            "\nAvailable ARGs in {DOCKERFILE}: {}",
+            available.join(", ")
+        );
+    }
+    let similar = find_similar_arg_names(name, declared);
+    if !similar.is_empty() {
+        let _ = write!(message, "\nDid you mean: {}?", similar.join(", "));
+    }
+    message
+}
+
+/// Up to 3 declared names close to `target`, for suggestions.
+fn find_similar_arg_names<'a>(target: &str, declared: &BTreeSet<&'a str>) -> Vec<&'a str> {
+    let target = target.to_lowercase();
+    let is_similar = |arg: &&str| {
+        let arg = arg.to_lowercase();
+        arg.contains(&target) || target.contains(&arg) || mostly_same_positions(&target, &arg)
+    };
+    declared
         .iter()
-        .map(|arg| arg.name.clone())
-        .collect();
-
-    for build_arg_name in build_args.keys() {
-        if !available_args.contains(build_arg_name) {
-            let suggestions = find_similar_arg_names(build_arg_name, &available_args);
-
-            let mut warning = format!(
-                "BUILD-ARG '{build_arg_name}' not found in Dockerfile '{}'",
-                dockerfile_analysis.dockerfile_path
-            );
-
-            if !available_args.is_empty() {
-                let _ = write!(
-                    warning,
-                    "\nAvailable ARGs in Dockerfile: {}",
-                    available_args.iter().cloned().collect::<Vec<_>>().join(", ")
-                );
-            }
-
-            if !suggestions.is_empty() {
-                let _ = write!(warning, "\nDid you mean: {}?", suggestions.join(", "));
-            }
-
-            warnings.push(warning);
-        }
-    }
-
-    warnings
+        .copied()
+        .filter(is_similar)
+        .take(3)
+        .collect()
 }
 
-/// Find ARG names similar to the given name for suggestion purposes.
-fn find_similar_arg_names(target: &str, available: &HashSet<String>) -> Vec<String> {
-    let mut similar = Vec::new();
-    let target_lower = target.to_lowercase();
-
-    for arg_name in available {
-        let arg_lower = arg_name.to_lowercase();
-
-        if arg_lower == target_lower {
-            similar.push(arg_name.clone());
-            continue;
-        }
-
-        if arg_lower.contains(&target_lower) || target_lower.contains(&arg_lower) {
-            similar.push(arg_name.clone());
-            continue;
-        }
-
-        if calculate_similarity(&target_lower, &arg_lower) > 0.6 {
-            similar.push(arg_name.clone());
-        }
-    }
-
-    similar.sort();
-    similar.truncate(3);
-
-    similar
-}
-
-/// Calculate a simple positional similarity score between two strings.
-///
-/// Returns a value between 0.0 (no similarity) and 1.0 (identical).
-fn calculate_similarity(a: &str, b: &str) -> f32 {
-    if a.is_empty() || b.is_empty() {
-        return 0.0;
-    }
-
-    let max_len = a.len().max(b.len());
-
-    let common_chars = a.chars().zip(b.chars()).filter(|(ca, cb)| ca == cb).count();
-
-    common_chars as f32 / max_len as f32
+/// More than 60% of the positions of the longer string hold the same character in both.
+fn mostly_same_positions(a: &str, b: &str) -> bool {
+    let common = a.chars().zip(b.chars()).filter(|(ca, cb)| ca == cb).count();
+    common * 5 > a.len().max(b.len()) * 3
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
 
     #[test]
-    fn test_parse_arg_line_with_default() {
-        let result = parse_arg_line("NODE_VERSION=18", 1).unwrap();
-        assert!(result.is_some());
-
-        let arg = result.unwrap();
-        assert_eq!(arg.name, "NODE_VERSION");
-        assert_eq!(arg.default_value, Some("18".to_string()));
-        assert_eq!(arg.line_number, 1);
-    }
-
-    #[test]
-    fn test_parse_arg_line_without_default() {
-        let result = parse_arg_line("BUILD_ENV", 2).unwrap();
-        assert!(result.is_some());
-
-        let arg = result.unwrap();
-        assert_eq!(arg.name, "BUILD_ENV");
-        assert_eq!(arg.default_value, None);
-        assert_eq!(arg.line_number, 2);
-    }
-
-    #[test]
-    fn test_parse_arg_line_with_quoted_default() {
-        let result = parse_arg_line(r#"APP_NAME="my-app""#, 3).unwrap();
-        assert!(result.is_some());
-
-        let arg = result.unwrap();
-        assert_eq!(arg.name, "APP_NAME");
-        assert_eq!(arg.default_value, Some("my-app".to_string()));
-    }
-
-    #[test]
-    fn test_extract_arg_declarations() {
-        let dockerfile_content = r#"
-# This is a comment
+    fn test_arg_names() {
+        let dockerfile = r#"
+# This is a comment: ARG COMMENTED
 FROM node:18
 
 ARG NODE_ENV=production
 ARG PORT=3000
 ARG API_URL
-
+arg lower
+ARG A=1 B=2
 # Another comment
 ARG DEBUG="false"
-RUN echo "Building app"
+RUN echo "ARG NOT_AN_ARG"
         "#;
 
-        let args = extract_arg_declarations(dockerfile_content).unwrap();
-        assert_eq!(args.len(), 4);
+        let expected = ["A", "API_URL", "B", "DEBUG", "NODE_ENV", "PORT", "lower"];
+        assert_eq!(arg_names(dockerfile), BTreeSet::from(expected));
+    }
 
-        assert_eq!(args[0].name, "NODE_ENV");
-        assert_eq!(args[0].default_value, Some("production".to_string()));
-
-        assert_eq!(args[1].name, "PORT");
-        assert_eq!(args[1].default_value, Some("3000".to_string()));
-
-        assert_eq!(args[2].name, "API_URL");
-        assert_eq!(args[2].default_value, None);
-
-        assert_eq!(args[3].name, "DEBUG");
-        assert_eq!(args[3].default_value, Some("false".to_string()));
+    fn build_args(names: &[&str]) -> BTreeMap<String, String> {
+        names
+            .iter()
+            .map(|n| ((*n).to_string(), "v".to_string()))
+            .collect()
     }
 
     #[test]
     fn test_validate_build_args_success() {
-        let mut dockerfile_args = Vec::new();
-        dockerfile_args.push(DockerfileArg {
-            name: "NODE_VERSION".to_string(),
-            default_value: Some("18".to_string()),
-            line_number: 1,
-        });
-        dockerfile_args.push(DockerfileArg {
-            name: "BUILD_ENV".to_string(),
-            default_value: None,
-            line_number: 2,
-        });
-
-        let analysis = DockerfileAnalysis {
-            args: dockerfile_args,
-            dockerfile_path: "Dockerfile".to_string(),
-        };
-
-        let mut build_args = HashMap::new();
-        build_args.insert("NODE_VERSION".to_string(), "20".to_string());
-        build_args.insert("BUILD_ENV".to_string(), "production".to_string());
-
-        let warnings = validate_build_args_against_dockerfile(&build_args, &analysis);
-        assert!(warnings.is_empty());
+        let dockerfile = "FROM node\nARG NODE_VERSION=18 BUILD_ENV\narg b";
+        let args = build_args(&["NODE_VERSION", "BUILD_ENV", "b"]);
+        assert_eq!(
+            validate_build_args_against_dockerfile(&args, dockerfile),
+            Vec::<String>::new()
+        );
     }
 
     #[test]
     fn test_validate_build_args_with_warnings() {
-        let dockerfile_args = vec![DockerfileArg {
-            name: "NODE_VERSION".to_string(),
-            default_value: Some("18".to_string()),
-            line_number: 1,
-        }];
-
-        let analysis = DockerfileAnalysis {
-            args: dockerfile_args,
-            dockerfile_path: "Dockerfile".to_string(),
-        };
-
-        let mut build_args = HashMap::new();
-        build_args.insert("NODEJS_VERSION".to_string(), "20".to_string()); // Typo
-        build_args.insert("UNKNOWN_ARG".to_string(), "value".to_string());
-
-        let warnings = validate_build_args_against_dockerfile(&build_args, &analysis);
+        let args = build_args(&["NODE_VER", "UNKNOWN_ARG"]);
+        let warnings = validate_build_args_against_dockerfile(&args, "ARG NODE_VERSION=18");
         assert_eq!(warnings.len(), 2);
 
         let warning_text = warnings.join(" ");
-        assert!(warning_text.contains("NODEJS_VERSION"));
+        assert!(warning_text.contains("NODE_VER"));
         assert!(warning_text.contains("UNKNOWN_ARG"));
+        assert!(warning_text.contains("Did you mean: NODE_VERSION?"));
     }
 
     #[test]
@@ -352,19 +163,12 @@ RUN echo "Building app"
     }
 
     #[test]
-    fn test_strip_quotes() {
-        assert_eq!(strip_quotes("\"production\""), "production");
-        assert_eq!(strip_quotes("'development'"), "development");
-        assert_eq!(strip_quotes("plain"), "plain");
-        assert_eq!(strip_quotes("  spaced  "), "spaced");
-    }
-
-    #[test]
-    fn test_calculate_similarity() {
-        assert!(calculate_similarity("", "abc") == 0.0);
-        assert!(calculate_similarity("abc", "") == 0.0);
-        assert!(calculate_similarity("abc", "abc") == 1.0);
-        assert!(calculate_similarity("abc", "axc") > 0.5);
-        assert!(calculate_similarity("abc", "xyz") == 0.0);
+    fn test_mostly_same_positions() {
+        assert!(!mostly_same_positions("", ""));
+        assert!(!mostly_same_positions("", "abc"));
+        assert!(mostly_same_positions("abc", "abc"));
+        assert!(mostly_same_positions("abc", "axc")); // 2/3
+        assert!(!mostly_same_positions("abcde", "abxyz")); // 2/5
+        assert!(!mostly_same_positions("abc", "xyz"));
     }
 }

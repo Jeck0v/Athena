@@ -1,135 +1,105 @@
-use assert_cmd::Command;
+use crate::integration::common::{athena, write_file};
 use predicates::prelude::*;
 use std::fs;
 use tempfile::TempDir;
 
-fn create_test_ath_file(temp_dir: &TempDir, filename: &str, content: &str) -> String {
-    let file_path = temp_dir.path().join(filename);
-    fs::write(&file_path, content).expect("Failed to create test file");
-    file_path.to_string_lossy().to_string()
-}
+const MINIMAL: &str = include_str!("../fixtures/minimal_valid.ath");
 
 #[test]
 fn test_cli_build_command_with_valid_file() {
     let temp_dir = TempDir::new().expect("Failed to create temp directory");
-    let ath_file = create_test_ath_file(
-        &temp_dir,
-        "test.ath",
-        r#"DEPLOYMENT-ID TEST_APP
-VERSION-ID 1.0.0
-
-ENVIRONMENT SECTION
-NETWORK-NAME test_network
-
-SERVICES SECTION
-
-SERVICE web
-IMAGE-ID nginx:alpine
-PORT-MAPPING 8080 TO 80
-ENV-VARIABLE {{NGINX_HOST}}
-END SERVICE"#,
-    );
-    
+    let simple = include_str!("../fixtures/valid_simple.ath");
+    let ath_file = write_file(&temp_dir, "test.ath", simple);
     let output_file = temp_dir.path().join("docker-compose.yml");
-    
-    let mut cmd = Command::cargo_bin("athena").expect("Failed to find athena binary");
-    cmd.arg("build")
+
+    athena()
+        .arg("build")
         .arg(&ath_file)
         .arg("-o")
-        .arg(&output_file);
-
-    cmd.assert()
+        .arg(&output_file)
+        .assert()
         .success()
-        .stdout(predicate::str::contains("Generated docker-compose.yml"));
-        
-    // Verify output file was created
-    assert!(output_file.exists(), "Output file should be created");
-    
-    // Verify output contains expected content
-    let output_content = fs::read_to_string(&output_file).expect("Failed to read output file");
-    assert!(output_content.contains("services:"), "Should contain services section");
-    assert!(output_content.contains("web:"), "Should contain web service");
-    assert!(output_content.contains("nginx:alpine"), "Should contain correct image");
+        .stdout(predicate::str::contains("Generated Compose file at:"));
+
+    let output_content = fs::read_to_string(&output_file).expect("Output file should be created");
+    for expected in ["services:", "web:", "nginx:alpine"] {
+        assert!(
+            output_content.contains(expected),
+            "Should contain {expected}"
+        );
+    }
 }
 
 #[test]
-fn test_cli_build_command_validate_only() {
+fn test_cli_validate_rejects_duplicate_service() {
     let temp_dir = TempDir::new().expect("Failed to create temp directory");
-    let ath_file = create_test_ath_file(
-        &temp_dir,
-        "test.ath",
-        r#"DEPLOYMENT-ID VALIDATE_TEST
-SERVICES SECTION
+    let service = "SERVICE api\nIMAGE-ID alpine:latest\nEND SERVICE\n";
+    let content = format!("DEPLOYMENT-ID DUP\nSERVICES SECTION\n{service}{service}");
+    let ath_file = write_file(&temp_dir, "test.ath", &content);
 
-SERVICE test_service
-IMAGE-ID alpine:latest
-COMMAND "echo 'test'"
-END SERVICE"#,
-    );
-    
-    let mut cmd = Command::cargo_bin("athena").expect("Failed to find athena binary");
-    cmd.arg("build")
+    athena()
+        .current_dir(&temp_dir)
+        .arg("validate")
         .arg(&ath_file)
-        .arg("--validate-only");
-
-    cmd.assert()
-        .success()
-        .stdout(predicate::str::contains("Athena file is valid"))
-        .stdout(predicate::str::contains("Generated docker-compose.yml").not());
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("'api' is defined more than once"));
 }
 
 #[test]
 fn test_cli_validate_command() {
     let temp_dir = TempDir::new().expect("Failed to create temp directory");
-    let ath_file = create_test_ath_file(
+    let ath_file = write_file(
         &temp_dir,
         "test.ath",
         include_str!("../fixtures/valid_simple.ath"),
     );
-    
-    let mut cmd = Command::cargo_bin("athena").expect("Failed to find athena binary");
-    cmd.arg("validate")
-        .arg(&ath_file);
 
-    cmd.assert()
+    athena()
+        .current_dir(&temp_dir)
+        .arg("validate")
+        .arg(&ath_file)
+        .assert()
         .success()
         .stdout(predicate::str::contains("Athena file is valid"));
+    assert!(!temp_dir.path().join("docker-compose.yml").exists());
 }
 
 #[test]
 fn test_cli_validate_command_with_invalid_file() {
     let temp_dir = TempDir::new().expect("Failed to create temp directory");
-    let ath_file = create_test_ath_file(
+    let ath_file = write_file(
         &temp_dir,
         "invalid.ath",
         include_str!("../fixtures/invalid_syntax.ath"),
     );
-    
-    let mut cmd = Command::cargo_bin("athena").expect("Failed to find athena binary");
-    cmd.arg("validate").arg(&ath_file);
 
-    cmd.assert()
+    athena()
+        .arg("validate")
+        .arg(&ath_file)
+        .assert()
         .failure()
         .stderr(predicate::str::contains("Error:"));
 }
 
 #[test]
 fn test_cli_info_command() {
-    let mut cmd = Command::cargo_bin("athena").expect("Failed to find athena binary");
-    cmd.arg("info");
-
-    cmd.assert()
+    athena()
+        .arg("info")
+        .assert()
         .success()
-        .stdout(predicate::str::contains("Athena DSL - Docker Compose Generator"))
+        .stdout(predicate::str::contains(
+            "Athena DSL - Docker Compose Generator",
+        ))
         .stdout(predicate::str::contains("Basic structure:"));
 }
 
 #[test]
 fn test_cli_info_examples() {
-    let mut cmd = Command::cargo_bin("athena").expect("Failed to find athena binary");
-    cmd.arg("info").arg("--examples");
-
-    cmd.assert()
+    athena()
+        .arg("info")
+        .arg("--examples")
+        .assert()
         .success()
         .stdout(predicate::str::contains("Athena DSL Examples"))
         .stdout(predicate::str::contains("Simple web application"))
@@ -138,22 +108,23 @@ fn test_cli_info_examples() {
 
 #[test]
 fn test_cli_info_directives() {
-    let mut cmd = Command::cargo_bin("athena").expect("Failed to find athena binary");
-    cmd.arg("info").arg("--directives");
-
-    cmd.assert()
+    athena()
+        .arg("info")
+        .arg("--directives")
+        .assert()
         .success()
         .stdout(predicate::str::contains("Athena DSL Directives Reference"))
         .stdout(predicate::str::contains("FILE STRUCTURE"))
-        .stdout(predicate::str::contains("SERVICE DIRECTIVES"));
+        .stdout(predicate::str::contains("SERVICE DIRECTIVES"))
+        .stdout(predicate::str::contains("SECRET").not());
 }
 
 #[test]
 fn test_cli_build_with_missing_file() {
-    let mut cmd = Command::cargo_bin("athena").expect("Failed to find athena binary");
-    cmd.arg("build").arg("nonexistent.ath");
-
-    cmd.assert()
+    athena()
+        .arg("build")
+        .arg("nonexistent.ath")
+        .assert()
         .failure()
         .stderr(predicate::str::contains("Error:"));
 }
@@ -161,79 +132,112 @@ fn test_cli_build_with_missing_file() {
 #[test]
 fn test_cli_magic_mode() {
     let temp_dir = TempDir::new().expect("Failed to create temp directory");
-    let ath_file = temp_dir.path().join("app.ath");
-    fs::write(&ath_file, include_str!("../fixtures/minimal_valid.ath"))
-        .expect("Failed to create test file");
-    
-    let mut cmd = Command::cargo_bin("athena").expect("Failed to find athena binary");
-    cmd.current_dir(&temp_dir);
+    write_file(&temp_dir, "app.ath", MINIMAL);
 
-    cmd.assert()
+    // Path prefix differs by OS (`./app.ath` vs `.\app.ath`): only check the file name
+    athena()
+        .current_dir(&temp_dir)
+        .assert()
         .success()
-        .stdout(predicate::str::contains("Generated docker-compose.yml"))
-        .stdout(predicate::str::contains("Auto-detected: ./app.ath"));
+        .stdout(predicate::str::contains("Generated Compose file at:"))
+        .stdout(predicate::str::contains("Auto-detected:"))
+        .stdout(predicate::str::contains("app.ath"));
 }
 
 #[test]
-fn test_cli_build_quiet_mode() {
+fn test_cli_build_prints_details_only_with_verbose() {
     let temp_dir = TempDir::new().expect("Failed to create temp directory");
-    let ath_file = create_test_ath_file(
-        &temp_dir,
-        "test.ath",
-        include_str!("../fixtures/minimal_valid.ath"),
-    );
-    
-    let output_file = temp_dir.path().join("docker-compose.yml");
-    
-    let mut cmd = Command::cargo_bin("athena").expect("Failed to find athena binary");
-    cmd.arg("build")
-        .arg(&ath_file)
-        .arg("-o")
-        .arg(&output_file)
-        .arg("--quiet");
+    let ath_file = write_file(&temp_dir, "test.ath", MINIMAL);
+    // default output, inside the tempdir
+    let build = || {
+        let mut cmd = athena();
+        cmd.current_dir(&temp_dir).arg("build").arg(&ath_file);
+        cmd
+    };
 
-    cmd.assert()
+    build()
+        .assert()
         .success()
-        .stdout(predicate::str::contains("Generated docker-compose.yml"))
-        // In quiet mode, should only contain the output file message
-        .stdout(predicate::str::contains("Reading Athena file:").not())
-        .stdout(predicate::str::contains("Validating syntax...").not())
-        .stdout(predicate::str::contains("Project details:").not());
+        .stdout(predicate::str::contains("Generated Compose file at:"))
+        .stdout(predicate::str::contains("Reading Athena file:").not());
+    // `-v` is global: accepted after the subcommand too
+    build()
+        .arg("-v")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Reading Athena file:"))
+        .stdout(predicate::str::contains("minimal_service"));
 }
 
 #[test]
 fn test_cli_build_with_custom_output_file() {
     let temp_dir = TempDir::new().expect("Failed to create temp directory");
-    let ath_file = create_test_ath_file(
-        &temp_dir,
-        "test.ath",
-        include_str!("../fixtures/minimal_valid.ath"),
-    );
-    
+    let ath_file = write_file(&temp_dir, "test.ath", MINIMAL);
     let custom_output = temp_dir.path().join("custom-compose.yml");
-    
-    let mut cmd = Command::cargo_bin("athena").expect("Failed to find athena binary");
-    cmd.arg("build")
+
+    athena()
+        .arg("build")
         .arg(&ath_file)
         .arg("-o")
-        .arg(&custom_output);
-
-    cmd.assert()
+        .arg(&custom_output)
+        .assert()
         .success()
-        .stdout(predicate::str::contains("custom-compose.yml"));
-        
-    // Verify custom output file was created
-    assert!(custom_output.exists(), "Custom output file should be created");
+        .stdout(predicate::str::contains("custom-compose.yml"))
+        .stdout(predicate::str::contains("docker-compose.yml").not());
+
+    assert!(
+        custom_output.exists(),
+        "Custom output file should be created"
+    );
+}
+
+#[test]
+fn test_build_refuses_to_overwrite_hand_written_compose() {
+    let temp_dir = TempDir::new().expect("Failed to create temp directory");
+    let hand_written = "services:\n  web:\n    image: nginx\n";
+    let compose = write_file(&temp_dir, "docker-compose.yml", hand_written);
+    write_file(&temp_dir, "app.ath", MINIMAL);
+
+    athena()
+        .current_dir(&temp_dir)
+        .arg("build")
+        .arg("app.ath")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("not generated by Athena"))
+        .stderr(predicate::str::contains("Use -o"));
+
+    let kept = fs::read_to_string(compose).expect("compose file should still exist");
+    assert_eq!(kept, hand_written);
+}
+
+#[test]
+fn test_build_overwrites_previous_athena_output() {
+    let temp_dir = TempDir::new().expect("Failed to create temp directory");
+    let previous = "# Generated by Athena v0.0.1 from OLD deployment\nservices: {}\n";
+    let compose = write_file(&temp_dir, "docker-compose.yml", previous);
+    write_file(&temp_dir, "app.ath", MINIMAL);
+
+    athena()
+        .current_dir(&temp_dir)
+        .arg("build")
+        .arg("app.ath")
+        .assert()
+        .success();
+
+    let regenerated = fs::read_to_string(compose).expect("compose file should exist");
+    assert!(regenerated.contains("minimal_service"));
 }
 
 #[test]
 fn test_cli_help() {
-    let mut cmd = Command::cargo_bin("athena").expect("Failed to find athena binary");
-    cmd.arg("--help");
-
-    cmd.assert()
+    athena()
+        .arg("--help")
+        .assert()
         .success()
-        .stdout(predicate::str::contains("A powerful CLI tool for DSL-based Docker Compose generation"))
+        .stdout(predicate::str::contains(
+            "A powerful CLI tool for DSL-based Docker Compose generation",
+        ))
         .stdout(predicate::str::contains("Commands:"))
         .stdout(predicate::str::contains("build"))
         .stdout(predicate::str::contains("validate"))
@@ -242,10 +246,9 @@ fn test_cli_help() {
 
 #[test]
 fn test_cli_version() {
-    let mut cmd = Command::cargo_bin("athena").expect("Failed to find athena binary");
-    cmd.arg("--version");
-
-    cmd.assert()
+    athena()
+        .arg("--version")
+        .assert()
         .success()
         .stdout(predicate::str::contains("athena 0.1.0"));
 }

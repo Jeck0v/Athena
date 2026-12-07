@@ -8,9 +8,6 @@ NETWORK-NAME ecommerce_network DRIVER OVERLAY ATTACHABLE TRUE
 // Define persistent volumes for production
 VOLUME postgres_data
 VOLUME redis_data
-// Secrets management for production
-SECRET jwt_secret "use Docker secrets in production"
-SECRET postgres_password "use Docker secrets in production"
 
 SERVICES SECTION
 

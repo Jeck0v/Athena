@@ -1,0 +1,29 @@
+
+// Single line comment
+DEPLOYMENT-ID MIXED_COMMENTS
+/* Block comment */
+
+ENVIRONMENT SECTION
+NETWORK-NAME test_network  // Inline comment
+
+SERVICES SECTION
+
+SERVICE web
+IMAGE-ID "nginx:alpine" /* inline block comment */
+PORT-MAPPING 80 TO 80
+/*
+ * Dependencies section
+ */
+DEPENDS-ON api // dependency comment
+END SERVICE
+
+// API service with mixed comments
+SERVICE api
+IMAGE-ID "python:3.11"
+/* Multi-line
+   comment inside
+   service block */
+PORT-MAPPING 8000 TO 8000
+ENV-VARIABLE {{DATABASE_URL}} // Database URL
+RESTART-POLICY always /* always restart */
+END SERVICE

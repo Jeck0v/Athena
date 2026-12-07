@@ -48,7 +48,7 @@ Once installed, Athena can be used directly from the terminal:
 ```powershell
 athena --help
 athena build my-project.ath
-athena generate fastapi my-api
+athena validate my-project.ath
 ```
 
 ## Troubleshooting

@@ -2,19 +2,39 @@ name: Tests
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [ main ]
   pull_request:
-    branches: [ main, master ]
+    branches: [ main ]
+
+# Read-only token: the job only builds and tests
+permissions:
+  contents: read
 
 jobs:
   test:
-    runs-on: ubuntu-latest
-    
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-latest, windows-latest ]
+    runs-on: ${{ matrix.os }}
+
     steps:
     - uses: actions/checkout@v4
-    
+
     - name: Install Rust
       uses: dtolnay/rust-toolchain@stable
-      
+      with:
+        components: rustfmt, clippy
+
+    # Third-party actions are pinned to a commit SHA: a tag can be moved by an attacker
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+    - name: Check formatting
+      run: cargo fmt --check
+
+    # --locked: fail if Cargo.lock is out of date instead of silently resolving new versions
+    - name: Clippy
+      run: cargo clippy --locked --all-targets -- -D warnings
+
     - name: Run tests
-      run: cargo test
+      run: cargo test --locked

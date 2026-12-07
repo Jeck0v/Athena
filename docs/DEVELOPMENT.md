@@ -1,58 +1,43 @@
-# Development Guide
+# Development
 
-## Development Commands
+## Before pushing
+
+Run what CI runs (Ubuntu and Windows):
+
 ```bash
-# Development cycle with tests
-make dev
-
-# Install and run demo
-make demo
-
-# Check installation
-make check-install
-
-# Clean build artifacts
-make clean
-```
-
-## Running Tests
-```bash
-# All tests
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
 cargo test
-
-# Integration tests only
-cargo test --test integration_tests
-
-# Structural tests (fastest, most common)
-cargo test --test integration_tests structural
-
-# Specific test categories
-cargo test --test integration_tests cli_commands_test
-cargo test --test integration_tests docker_compose_generation_test
-cargo test --test integration_tests error_handling_test
-
-# Run with verbose output
-cargo test --test integration_tests structural --verbose
 ```
+
+Clippy is strict (`pedantic`): functions ≤ 20 lines, cognitive complexity ≤ 15, ≤ 4 parameters,
+no `unwrap`/`expect`/`panic!`/indexing in `src/`. Design for it up front.
+
+## Shortcuts
+
+| Makefile (Linux/macOS) | build.ps1 (Windows) | Does |
+|---|---|---|
+| `make build` | `.\build.ps1 build` | release build |
+| `make test` | `.\build.ps1 test` | `cargo test` |
+| `make dev` | `.\build.ps1 dev` | build, test, `athena info` |
+| `make install` | `.\build.ps1 install` | `cargo install --path .` |
+| `make demo` | `.\build.ps1 demo` | install, then build a demo `.ath` in the current directory |
+| `make check-install` | `.\build.ps1 check-install` | is `athena` on the PATH? |
+| `make clean` / `make uninstall` | `.\build.ps1 clean` / `uninstall` | |
+
+## Adding or changing a directive
+
+Always these places, in this order:
+1. `src/athena/parser/grammar.pest`: a **named** rule (a pest literal creates no inner pair).
+2. `src/athena/parser/ast.rs`: the field.
+3. `src/athena/parser/parser.rs`: `parse_service_item` (or the environment section).
+4. `src/athena/generator/defaults.rs`: the Compose output.
+5. `const DIRECTIVES` in `src/cli/commands.rs`, [DSL Reference](DSL_REFERENCE.md), and an
+   integration test (see [Testing](TESTING.md)).
 
 ## Contributing
-1. Fork the repository
-2. Create a feature branch (`git checkout -b feature/amazing-feature`)
-3. Make changes with appropriate tests
-4. Run the test suite: `cargo test --test integration_tests`
-5. Ensure code quality: `cargo clippy` and `cargo fmt`
-6. All tests must pass in CI (GitHub Actions workflow)
-7. Commit changes (`git commit -m 'Add amazing feature'`)
-8. Push to branch (`git push origin feature/amazing-feature`)
-9. Open a Pull Request
 
-## Test Requirements
-- Add structural tests for Docker Compose generation changes
-- Add CLI tests for new command options
-- All integration tests must pass on Ubuntu latest via GitHub Actions
-
-## Code Quality
-- Run `cargo clippy` for linting
-- Run `cargo fmt` for formatting
-- Ensure all tests pass with `cargo test`
-- Follow Rust best practices and idioms
+1. Branch from `main`.
+2. Change the code with its tests; every file in `examples/` must still build.
+3. A notable technical decision gets an ADR in `docs/adr/` (English, from `0000-template.md`).
+4. Open a pull request: CI must pass.
