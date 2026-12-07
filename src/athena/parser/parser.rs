@@ -23,6 +23,8 @@ pub struct AthenaParser;
 /// A `ParseError` with line, column and a suggestion when the input does not match the
 /// grammar or a value is out of range.
 pub fn parse_athena_file(input: &str) -> AthenaResult<AthenaFile> {
+    // Windows editors and PowerShell 5.1 `Out-File -Encoding UTF8` start files with a BOM
+    let input = input.strip_prefix('\u{feff}').unwrap_or(input);
     let mut pairs = AthenaParser::parse(Rule::athena_file, input)
         .map_err(|e| AthenaError::ParseError(describe_pest_error(&e, input)))?;
     let mut athena_file = AthenaFile::new();
@@ -365,6 +367,8 @@ fn clean_string_value(input: &str) -> String {
 }
 
 /// Message and suggestion for the first expected rule found here, in this priority order.
+/// Keyed on the rules pest actually reports: the innermost one that failed (`restart_value`),
+/// not the directive (`restart_policy`), which pest never lists. `test_every_hint_is_reachable`.
 const RULE_HINTS: &[(Rule, &str, &str)] = &[
     (
         Rule::athena_file,
@@ -377,46 +381,41 @@ const RULE_HINTS: &[(Rule, &str, &str)] = &[
         "Service blocks must start with 'SERVICE <name>' and end with 'END SERVICE'",
     ),
     (
-        Rule::service_name,
-        "Missing service name",
-        "Add a service name after 'SERVICE', e.g., 'SERVICE backend'",
+        Rule::identifier,
+        "Missing or invalid name",
+        "Names start with a letter or '_', then letters, digits, '_' or '-', \
+         e.g., SERVICE backend",
     ),
     (
-        Rule::image_id,
-        "Invalid IMAGE-ID format",
-        "Use IMAGE-ID \"image:tag\" format, e.g., IMAGE-ID \"nginx:alpine\"",
-    ),
-    (
-        Rule::port_mapping,
-        "Invalid port mapping format",
-        "Use PORT-MAPPING <host_port> TO <container_port> format, e.g., PORT-MAPPING 8080 TO 80",
-    ),
-    (
-        Rule::env_variable,
+        Rule::template_var,
         "Invalid environment variable format",
         "Use ENV-VARIABLE {{VAR_NAME}} for templates or ENV-VARIABLE \"NAME=value\" for literals",
     ),
     (
-        Rule::restart_policy,
+        Rule::restart_value,
         "Invalid restart policy",
         "Valid restart policies: always, unless-stopped, on-failure, no",
     ),
     (
-        Rule::resource_limits,
-        "Invalid resource limits format",
-        "Use RESOURCE-LIMITS CPU \"0.5\" MEMORY \"512M\" format",
+        Rule::kv_pair,
+        "Missing KEY=\"value\" pair",
+        "BUILD-ARGS and SWARM-LABELS take KEY=\"value\" pairs, e.g., BUILD-ARGS NODE_VERSION=\"20\"",
     ),
     (
-        Rule::build_args,
-        "Invalid BUILD-ARGS format",
-        "Use BUILD-ARGS KEY=\"value\" KEY2=\"value2\" format, \
-         e.g., BUILD-ARGS NODE_VERSION=\"20\" BUILD_ENV=\"production\"",
+        Rule::number,
+        "Expected a number",
+        "Ports, REPLICAS and PARALLELISM take digits only, e.g., PORT-MAPPING 8080 TO 80",
+    ),
+    (
+        Rule::string_value,
+        "Missing value",
+        "Add a value after the directive; quote it if it contains spaces or is a keyword, \
+         e.g., IMAGE-ID \"nginx:alpine\"",
     ),
 ];
 
 /// Expected rules with no entry in `RULE_HINTS`: each adds one "Try: …" alternative.
 const TRY_HINTS: &[(Rule, &str)] = &[
-    (Rule::deployment_id, "Add DEPLOYMENT-ID <project_name>"),
     (Rule::services_section, "Add SERVICES SECTION block"),
     (
         Rule::service_item,
@@ -459,22 +458,27 @@ fn describe_expected(
         .iter()
         .find(|(rule, _, _)| positives.contains(rule));
     let hint = hint.map(|&(_, message, suggestion)| (message, suggestion));
-    match hint.or_else(|| structural_hint(error, input)) {
+    match hint.or_else(|| structural_hint(error, positives, input)) {
         Some((message, suggestion)) => (message.to_string(), Some(suggestion.to_string())),
         None => (error.variant.message().into_owned(), try_hint(positives)),
     }
 }
 
-/// Errors pest reports far from their cause: an unclosed comment, a missing `END SERVICE`.
+/// Errors pest reports far from their cause: an unclosed comment, or a service block still
+/// expecting a directive when the file ends (missing `END SERVICE`).
 fn structural_hint(
     error: &pest::error::Error<Rule>,
+    positives: &[Rule],
     input: &str,
 ) -> Option<(&'static str, &'static str)> {
+    use pest::error::InputLocation;
+
     if input.contains("/*") && input.matches("/*").count() != input.matches("*/").count() {
         return Some(UNCLOSED_COMMENT);
     }
-    let text = error.to_string();
-    (text.contains("end of input") || text.contains("EOI")).then_some(MISSING_END)
+    let (InputLocation::Pos(at) | InputLocation::Span((at, _))) = error.location;
+    let at_end = input.get(at..).is_some_and(|rest| rest.trim().is_empty());
+    (at_end && positives.contains(&Rule::service_item)).then_some(MISSING_END)
 }
 
 fn try_hint(positives: &[Rule]) -> Option<String> {
@@ -516,6 +520,63 @@ mod tests {
         assert_eq!(service.image, Some("python:3.11-slim".to_string()));
         assert_eq!(service.ports.len(), 1);
         assert_eq!(service.environment.len(), 1);
+    }
+
+    /// One input per hint in `RULE_HINTS`, `TRY_HINTS` and `structural_hint`.
+    const HINT_CASES: [(&str, &str); 12] = [
+        ("", "Invalid file structure"),
+        (
+            "SERVICES SECTION\nSERVICE a\nEND SERVICE\nFOO",
+            "Expected service definition",
+        ),
+        ("SERVICES SECTION\nSERVICE", "Missing or invalid name"),
+        (
+            "SERVICES SECTION\nSERVICE a\nENV-VARIABLE\nEND SERVICE",
+            "environment variable",
+        ),
+        (
+            "SERVICES SECTION\nSERVICE a\nRESTART-POLICY x\nEND SERVICE",
+            "Invalid restart policy",
+        ),
+        (
+            "SERVICES SECTION\nSERVICE a\nBUILD-ARGS\nEND SERVICE",
+            "Missing KEY=",
+        ),
+        (
+            "SERVICES SECTION\nSERVICE a\nREPLICAS -5\nEND SERVICE",
+            "Expected a number",
+        ),
+        (
+            "SERVICES SECTION\nSERVICE a\nIMAGE-ID\nEND SERVICE",
+            "Missing value",
+        ),
+        (
+            "SERVICES SECTION\nSERVICE a\nIMAGE-ID x\n// end",
+            "Missing 'END SERVICE'",
+        ),
+        (
+            "SERVICES SECTION\nSERVICE a\n/* open\nEND SERVICE",
+            "Unclosed multi-line comment",
+        ),
+        ("DEPLOYMENT-ID X\nSERVICE a", "Add SERVICES SECTION"),
+        (
+            "SERVICES SECTION\nSERVICE a\nFOO\nEND SERVICE",
+            "a directive from",
+        ),
+    ];
+
+    #[test]
+    fn test_utf8_bom_is_ignored() {
+        let file = parse_athena_file("\u{feff}DEPLOYMENT-ID BOM\nSERVICES SECTION").unwrap();
+        assert_eq!(file.get_project_name(), "BOM");
+    }
+
+    #[test]
+    fn test_every_hint_is_reachable() {
+        for (input, expected) in HINT_CASES {
+            let error = parse_athena_file(input).unwrap_err().to_string();
+            assert!(error.contains(expected), "{input:?} gave:\n{error}");
+        }
     }
 
     #[test]

@@ -1,6 +1,7 @@
 # Athena Presentation Files Guide
 
-This directory contains two presentation configurations demonstrating Athena's capabilities:
+Two presentation configurations demonstrate Athena's capabilities: `presentation.ath` (repository
+root, generated output committed as `presentation-swarm.yml`) and `examples/light_presentation.ath`.
 
 ## Files Overview
 
@@ -8,7 +9,7 @@ This directory contains two presentation configurations demonstrating Athena's c
 **Use for:** Demonstrating production-ready security practices
 
 **Features:**
-- ✅ **Secure**: Only nginx exposed (ports 80/443)
+- ✅ **Secure**: Only nginx (80/443) and Prometheus (9090) exposed
 - ✅ **Internal services**: No external ports for databases/APIs
 - ✅ **Production-ready**: Docker Swarm compatible
 - ✅ **Comments**: Comprehensive documentation
@@ -40,8 +41,8 @@ This directory contains two presentation configurations demonstrating Athena's c
 ### Quick Demo
 ```bash
 # Start demo environment
-athena build light_presentation.ath
-docker-compose up -d
+athena build examples/light_presentation.ath
+docker compose up -d
 
 # Test APIs directly
 curl http://localhost:3000/health    # API Gateway
@@ -60,7 +61,7 @@ redis-cli -h localhost -p 6379
 ```bash
 # Show production security
 athena build presentation.ath
-docker-compose up -d
+docker compose up -d
 
 # Only nginx accessible externally
 curl http://localhost              # ✅ Works
@@ -86,8 +87,8 @@ curl http://localhost:3000        # ❌ Blocked (secure)
 
 ## Generated Files
 
-- `light_presentation.ath` → `docker-compose.yml` (with all ports)
-- `presentation.ath` → `docker-compose.yml` (secure, minimal ports)
+- `examples/light_presentation.ath` → `docker-compose.yml` (with all ports)
+- `presentation.ath` → `docker-compose.yml` (secure, minimal ports); `presentation-swarm.yml` is
+  this output, committed. Regenerate it after changing `presentation.ath`.
 
-The presentation files will evolve as the project progresses (We will soon be working on more advanced support for swarm).
-Both demonstrate Athena's intelligent defaults, healthchecks, and Docker Swarm readiness!
+Both demonstrate Athena's defaults, database healthchecks and Docker Swarm directives.

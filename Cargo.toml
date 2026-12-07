@@ -3,10 +3,10 @@ name = "athena"
 version = "0.1.0"
 edition = "2021"
 authors = ["Athena Team"]
-description = "A powerful CLI tool for DSL-based Docker Compose generation and boilerplate creation"
+description = "Generates docker-compose.yml from a short, readable DSL, with defaults and validation"
 license = "MIT"
 repository = "https://github.com/Jeck0v/Athena"
-keywords = ["cli", "docker", "compose", "devops", "boilerplate"]
+keywords = ["cli", "docker", "compose", "devops", "dsl"]
 categories = ["command-line-utilities", "development-tools"]
 
 [[bin]]
@@ -23,7 +23,7 @@ pest_derive = "2.7"
 
 # Serialization
 serde = { version = "1.0", features = ["derive"] }
-serde_yaml = "0.9"
+serde_yaml = { package = "yaml_serde", version = "0.10" }
 indexmap = { version = "2.2", features = ["serde"] }
 
 # Error handling
@@ -34,7 +34,6 @@ thiserror = "1.0"
 assert_cmd = "2.0"
 predicates = "3.0"
 tempfile = "3.8"
-serial_test = "3.0"  # Run tests sequentially when needed
 pretty_assertions = "1.4"  # Better assertion output
 
 [profile.release]

@@ -1,7 +1,7 @@
 # Installation Guide
 
 ## Prerequisites
-- Rust 1.70+
+- Rust (stable), from [rustup.rs](https://rustup.rs/)
 - Docker & Docker Compose (for testing generated files)
 
 ## Quick Installation
@@ -9,15 +9,15 @@
 ### Using Makefile (Linux/macOS)
 ```bash
 # Clone and install in one step
-git clone https://github.com/Jeck0v/PUBLIC-Athena-Tools.git
-cd PUBLIC-Athena-Tools
+git clone https://github.com/Jeck0v/Athena.git
+cd Athena
 make install
 ```
 
 ### Manual Installation
 ```bash
-git https://github.com/Jeck0v/PUBLIC-Athena-Tools.git
-cd PUBLIC-Athena-Tools
+git clone https://github.com/Jeck0v/Athena.git
+cd Athena
 cargo install --path .
 ```
 

@@ -1,182 +1,60 @@
-# Enhanced Error Handling System
+# Error Handling
 
-Athena features a comprehensive error handling system designed to provide clear, actionable feedback with precise location information and automatic suggestions for common issues.
+Athena stops at the first error and writes nothing. Every error has a suggestion.
+`athena validate <file>` runs the same checks as `build` without writing a file.
+The outputs below are copied from the binary.
 
-## Key Features
+## Parse errors
 
-### Line & Column Precision
-- **Exact error location** with line and column numbers
-- **Visual context** showing the problematic code
-- **Error highlighting** pointing to the exact issue
+Syntax errors give the line, the column and, when the line exists, the line itself.
 
-### Intelligent Suggestions
-- **Automatic recommendations** for fixing common errors
-- **Context-aware suggestions** based on error type
-- **Alternative solutions** when multiple fixes are possible
-
-### Advanced Validation
-- **Port conflict detection** with alternative suggestions
-- **Service reference validation** with available options
-- **Circular dependency detection** with clear explanations
-
-##  Parse Error Examples
-
-### Missing END SERVICE Statement
-
-**Input (.ath file):**
-```athena
-DEPLOYMENT-ID MY_PROJECT
-
-SERVICES SECTION
-
-SERVICE backend
-IMAGE-ID "nginx:alpine"
-PORT-MAPPING 8080 TO 80
-# Missing END SERVICE statement
 ```
-
-**Enhanced Error Output:**
-```
-Error: Parse error at line 8, column 1: Missing 'END SERVICE' statement
+Error: Parse error at line 4, column 10: Expected a number
    |
- 8 | # Missing END SERVICE statement
-   | ^ Error here
+ 4 | REPLICAS -5
+   |          ^ Error here
 
-Suggestion: Each SERVICE block must be closed with 'END SERVICE'
+Suggestion: Ports, REPLICAS and PARALLELISM take digits only, e.g., PORT-MAPPING 8080 TO 80
 ```
 
-### Invalid Port Mapping Format
+| Message | Typical cause |
+|---|---|
+| `Invalid file structure` | Empty file, or text before `SERVICES SECTION` that is not a section |
+| `Missing 'END SERVICE' statement` | The file ends inside a `SERVICE` block |
+| `Expected service definition` | Text after an `END SERVICE` that is not a `SERVICE` |
+| `Missing or invalid name` | `SERVICE` / `DEPENDS-ON` / `NETWORK-NAME` without a valid name |
+| `Missing value` | `IMAGE-ID`, `COMMAND`... without a value, or an unquoted keyword as value |
+| `Invalid environment variable format` | `ENV-VARIABLE` without a value |
+| `ENV-VARIABLE "debug" has no variable name` | A literal without `NAME=`: write `"NAME=debug"` |
+| `Invalid restart policy` | Not one of `always`, `unless-stopped`, `on-failure`, `no` |
+| `Missing KEY="value" pair` | `BUILD-ARGS` or `SWARM-LABELS` without pairs |
+| `Expected a number` | Non-digit port, `REPLICAS` or `PARALLELISM` |
+| `Unclosed multi-line comment` | A `/*` without `*/` |
+| `expected service_item` | An unknown directive or a malformed one, e.g. `PORT-MAPPING 8080 : 80` |
 
-**Input (.ath file):**
-```athena
-DEPLOYMENT-ID MY_PROJECT
+Comments are `//` and `/* */`. A line starting with `#` is an unknown directive.
 
-SERVICES SECTION
+## Validation errors
 
-SERVICE backend
-IMAGE-ID "nginx:alpine"
-PORT-MAPPING 8080 INVALID_FORMAT 80
-END SERVICE
+Checked after parsing, on the whole file, in this order.
+
+**Duplicate service**
+```
+Error: Validation error: Service 'api' is defined more than once
+Affected services: api
+
+Suggestion: Rename or merge the duplicate 'SERVICE api' blocks: service names must be unique
 ```
 
-**Enhanced Error Output:**
-```
-Error: Parse error at line 7, column 20: Invalid port mapping format
-   |
- 7 | PORT-MAPPING 8080 : 80
-   |                   ^ Error here
-
-Suggestion: Use PORT-MAPPING <host_port> TO <container_port> format, e.g., PORT-MAPPING 8080 TO 80
-```
-
-### Invalid Environment Variable Format
-
-**Input (.ath file):**
-```athena
-DEPLOYMENT-ID MY_PROJECT
-
-SERVICES SECTION
-
-SERVICE backend
-IMAGE-ID "nginx:alpine"
-ENV-VARIABLE "debug"
-END SERVICE
-```
-
-**Enhanced Error Output:** a literal needs `NAME=value`, Compose has no value without a name.
-```
-Error: Parse error at line 7, column 14: ENV-VARIABLE "debug" has no variable name
-
-Suggestion: Use ENV-VARIABLE "NAME=debug" for a literal, or ENV-VARIABLE {{NAME}} to take the value from the host environment
-```
-
-## Validation Error Examples
-
-### Port Conflicts Detection
-
-**Input (.ath file):**
-```athena
-DEPLOYMENT-ID PORT_CONFLICT_DEMO
-
-SERVICES SECTION
-
-SERVICE frontend
-IMAGE-ID "nginx:alpine"
-PORT-MAPPING 8080 TO 80
-END SERVICE
-
-SERVICE backend
-IMAGE-ID "node:18-alpine"
-PORT-MAPPING 8080 TO 3000  # Conflict: same host port!
-END SERVICE
-
-SERVICE api
-IMAGE-ID "python:3.11-alpine"
-PORT-MAPPING 8080 TO 8000  # Another conflict!
-END SERVICE
-```
-
-**Enhanced Error Output:**
-```
-Error: Validation error: Port conflict detected! Host port 8080 is used by multiple services: frontend, backend, api
-Affected services: frontend, backend, api
-
-Suggestion: Use different host ports, e.g., 8080, 8081, 8082
-```
-
-### Service Reference Validation
-
-**Input (.ath file):**
-```athena
-DEPLOYMENT-ID REFERENCE_DEMO
-
-SERVICES SECTION
-
-SERVICE frontend
-IMAGE-ID "nginx:alpine"
-PORT-MAPPING 8080 TO 80
-DEPENDS-ON nonexistent_backend  # Invalid reference!
-END SERVICE
-
-SERVICE database
-IMAGE-ID "postgres:15"
-PORT-MAPPING 5432 TO 5432
-END SERVICE
-```
-
-**Enhanced Error Output:**
+**Unknown dependency**
 ```
 Error: Validation error: Service 'frontend' depends on 'nonexistent_backend' which doesn't exist
 Affected services: frontend, nonexistent_backend
 
-Suggestion: Available services: database, frontend. Check the service name in your DEPENDS-ON declaration
+Suggestion: Available services: frontend, database. Check the service name in your DEPENDS-ON declaration
 ```
 
-### Circular Dependency Detection
-
-**Input (.ath file):**
-```athena
-DEPLOYMENT-ID CIRCULAR_DEMO
-
-SERVICES SECTION
-
-SERVICE service_a
-IMAGE-ID "nginx:alpine"
-DEPENDS-ON service_b
-END SERVICE
-
-SERVICE service_b
-IMAGE-ID "node:18-alpine"
-DEPENDS-ON service_c
-END SERVICE
-
-SERVICE service_c
-IMAGE-ID "postgres:15"
-DEPENDS-ON service_a  # Creates circular dependency!
-END SERVICE
-```
-
-**Enhanced Error Output:**
+**Circular dependency** (the service named is on the cycle)
 ```
 Error: Validation error: Circular dependency detected involving service 'service_a'
 Affected services: service_a
@@ -184,67 +62,29 @@ Affected services: service_a
 Suggestion: Check the DEPENDS-ON declarations in your .ath file and remove circular dependencies
 ```
 
-## Error Categories
+**Port conflict** (same host port and protocol: TCP and UDP on one port is fine)
+```
+Error: Validation error: Port conflict detected! Host port 8080 is used by multiple services: frontend, backend, api
+Affected services: frontend, backend, api
 
-### 1. Syntax Errors (Parse Errors)
-- **Missing keywords** (END SERVICE, DEPLOYMENT-ID)
-- **Invalid formats** (port mappings, environment variables)
-- **Malformed structures** (unclosed blocks, missing sections)
+Suggestion: Use different host ports, e.g., 8080, 8081, 8082
+```
 
-### 2. Validation Errors
-- **Port conflicts** between services
-- **Invalid service references** in dependencies
-- **Circular dependencies** in service chains
-- **Missing required configurations**
+**BUILD-ARGS not declared by the Dockerfile** next to the output file (skipped if there is none)
+```
+Error: Validation error: BUILD-ARGS validation failed for service 'api':
 
-### 3. Configuration Errors
-- **Invalid restart policies**
-- **Malformed resource limits**
-- **Incorrect volume mappings**
+BUILD-ARG 'NODE_VER' not found in the Dockerfile
+Available ARGs in Dockerfile: BUILD_ENV, NODE_VERSION
+Did you mean: NODE_VERSION?
+Affected services: api
 
-## Error Resolution Process
+Suggestion: Ensure all BUILD-ARGS correspond to ARG declarations in your Dockerfile
+```
 
-### 1. **Immediate Feedback**
-Athena stops processing as soon as an error is detected, preventing cascading issues.
+## Other errors
 
-### 2. **Precise Location**
-Line and column numbers help you jump directly to the problematic code in your editor.
-
-### 3. **Context Visualization**
-Visual representation shows exactly where the error occurs within the line.
-
-### 4. **Actionable Suggestions**
-Each error includes specific recommendations for fixing the issue.
-
-### 5. **Related Information**
-For validation errors, Athena shows affected services and available alternatives.
-
-## Best Practices
-
-### Writing Error-Free .ath Files
-
-1. **Always close SERVICE blocks** with `END SERVICE`
-2. **Use consistent formatting** for port mappings: `PORT-MAPPING <host> TO <container>`
-3. **Template variables** should use double braces: `{{VARIABLE_NAME}}`
-4. **Check service names** in DEPENDS-ON declarations
-5. **Avoid port conflicts** by using unique host ports
-
-### Debugging Tips
-
-1. **Start simple** - build your .ath file incrementally
-2. **Use validation mode** with `athena validate file.ath`
-3. **Check dependencies** - ensure referenced services exist
-4. **Review port mappings** - each service needs unique host ports
-5. **Test incrementally** - add services one by one
-
-##  Error Handling Architecture
-
-The enhanced error system uses:
-
-- **Structured error types** with rich context information
-- **Location tracking** throughout the parsing pipeline
-- **Suggestion engine** that provides context-aware recommendations
-- **Validation pipeline** that catches logical errors before generation
-- **User-friendly formatting** with visual indicators and clear language
-
-This system ensures that debugging .ath files is fast, intuitive, and educational, helping users learn the DSL syntax and best practices through clear error messages.
+- No file given and zero or several `.ath` files in the current directory: Athena lists them.
+- `build` without `-o` refuses to overwrite a `docker-compose.yml` that does not start with
+  `# Generated by Athena`: use `-o` or delete the file.
+- File not found or unreadable: the OS error, with a hint.

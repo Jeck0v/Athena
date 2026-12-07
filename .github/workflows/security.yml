@@ -1,0 +1,45 @@
+name: Security
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  schedule:
+    - cron: '0 6 * * 1' # every Monday: new CVEs appear without any code change
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Third-party actions are pinned to a commit SHA, not a tag: trivy-action tags were
+# hijacked in a supply-chain attack (March 2026). Bump the SHA and the comment together.
+jobs:
+  trivy:
+    name: Trivy (dependency CVEs)
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+
+    # Scans Cargo.lock. Secrets are TruffleHog's job, below.
+    - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+      with:
+        scan-type: fs
+        scan-ref: .
+        scanners: vuln
+        severity: HIGH,CRITICAL
+        ignore-unfixed: true
+        exit-code: '1'
+
+  trufflehog:
+    name: TruffleHog (leaked secrets)
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0 # the action scans the commits of the push / PR (full history on schedule)
+
+    - uses: trufflesecurity/trufflehog@4ef51f69ca6347aaa76a5e64a87eac9c0c909f71 # v3.100.1
+      with:
+        version: 3.100.1 # Docker image tag; the default is "latest"
+        extra_args: --results=verified,unknown
