@@ -112,7 +112,7 @@ IMAGE-ID docker.elastic.co/elasticsearch/elasticsearch:8.11.0
 PORT-MAPPING 9200 TO 9200
 PORT-MAPPING 9300 TO 9300
 ENV-VARIABLE {{ELASTIC_PASSWORD}}
-ENV-VARIABLE {{discovery.type}}
+ENV-VARIABLE "discovery.type=single-node"
 VOLUME-MAPPING "./data/elasticsearch" TO "/usr/share/elasticsearch/data"
 RESTART-POLICY always
 RESOURCE-LIMITS CPU "1.0" MEMORY "1024M"

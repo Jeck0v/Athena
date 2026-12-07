@@ -13,16 +13,18 @@ athena/
 │   │   ├── parser/            # DSL parsing
 │   │   │   ├── grammar.pest   # COBOL-inspired grammar
 │   │   │   ├── ast.rs         # Abstract syntax tree
-│   │   │   ├── parser.rs      # Parser implementation
-│   │   │   └── optimized_parser.rs # Performance optimizations
+│   │   │   └── parser.rs      # Parser implementation
 │   │   ├── generator/         # Docker Compose generation
-│   │   │   ├── compose.rs     # Main generator
-│   │   │   └── defaults.rs    # Intelligent defaults engine
-│   │   └── error.rs           # Typed error handling
-│   └── main.rs                # Application entrypoint
+│   │   │   ├── compose.rs     # validate() + generate_docker_compose()
+│   │   │   └── defaults.rs    # compose_service(): AST service -> ComposeService
+│   │   ├── dockerfile.rs      # ARG names of a Dockerfile, for BUILD-ARGS checks
+│   │   └── error.rs           # AthenaError, ParseError, ValidationError
+│   ├── lib.rs                 # The crate (cli + athena modules)
+│   └── main.rs                # Entrypoint: uses the lib
 ├── docs/                      # Documentation
 ├── tests/                     # Comprehensive test suite
 │   ├── integration/           # Integration tests organized by functionality
+│   │   ├── common.rs                 # Shared helpers (build_yaml, build_err...)
 │   │   ├── cli_commands_test.rs      # CLI command tests
 │   │   ├── docker_compose_generation_test.rs # YAML generation tests
 │   │   ├── error_handling_test.rs    # Error scenario tests
@@ -39,10 +41,9 @@ athena/
 
 ## Performance Features
 - **Fast parsing** using Pest grammar (<1ms)
-- **Topological sorting** for dependency resolution
-- **Iterative validation** preventing stack overflow
+- **Topological sorting** for dependency resolution, which also detects cycles (no recursion)
 - **Memory-efficient** AST representation
-- **Optimized YAML generation** (<2ms)
+- **Deterministic YAML generation**: same input, same bytes (`BTreeMap`/`IndexMap`, no timestamps)
 
 ## Security Features
 - **Input validation** at parser level

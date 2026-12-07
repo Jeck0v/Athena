@@ -33,8 +33,16 @@ END SERVICE                  # Service block end
 
 | Service Type | Auto-Detection | Restart Policy | Health Check Interval |
 |--------------|----------------|----------------|---------------------|
-| **Database** | `postgres`, `mysql`, `mongodb` | `always` | `10s` |
+| **Database** | `postgres`, `mysql`, `mariadb`, `mongo` | `always` | `10s` |
 | **Cache** | `redis`, `memcached` | `always` | `15s` |
-| **Proxy** | `nginx`, `apache`, `traefik` | `always` | `20s` |
-| **WebApp** | `node`, `python`, `java` | `unless-stopped` | `30s` |
+| **Proxy** | `nginx`, `httpd`, `apache`, `traefik`, `haproxy` | `always` | `20s` |
+| **WebApp** | `node`, `python`, `php`, `ruby`, `golang`, `openjdk` | `unless-stopped` | `30s` |
 | **Generic** | Other images or Dockerfile | `unless-stopped` | `30s` |
+
+Detection compares the image's base name exactly: registry, namespace, tag and digest are
+ignored (`docker.io/library/postgres:15` → `postgres`), so `postgres-exporter` is Generic.
+
+Automatic health checks are only generated for images whose probe tool is known:
+`postgres` (`pg_isready`), `mysql` (`mysqladmin ping`), `mariadb` (`mariadb-admin ping`),
+`redis` (`redis-cli ping`) and `mongo` (`mongosh`). Other services get a health check only
+from an explicit `HEALTH-CHECK`; the interval above then applies.

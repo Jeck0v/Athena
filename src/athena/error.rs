@@ -1,4 +1,4 @@
-use std::fmt::{self, Write};
+use std::fmt;
 use thiserror::Error;
 
 pub type AthenaResult<T> = Result<T, AthenaError>;
@@ -7,7 +7,7 @@ pub type AthenaResult<T> = Result<T, AthenaError>;
 #[allow(clippy::enum_variant_names)]
 pub enum AthenaError {
     #[error("{0}")]
-    ParseError(EnhancedParseError),
+    ParseError(ParseError),
 
     #[error("IO error: {0}")]
     IoError(#[from] std::io::Error),
@@ -19,7 +19,7 @@ pub enum AthenaError {
     ConfigError(String),
 
     #[error("{0}")]
-    ValidationError(EnhancedValidationError),
+    ValidationError(ValidationError),
 }
 
 #[derive(Debug, Clone)]
@@ -29,7 +29,7 @@ pub struct ErrorLocation {
 }
 
 #[derive(Debug, Clone)]
-pub struct EnhancedParseError {
+pub struct ParseError {
     pub message: String,
     pub location: Option<ErrorLocation>,
     pub suggestion: Option<String>,
@@ -37,13 +37,13 @@ pub struct EnhancedParseError {
 }
 
 #[derive(Debug, Clone)]
-pub struct EnhancedValidationError {
+pub struct ValidationError {
     pub message: String,
     pub suggestion: Option<String>,
     pub related_services: Vec<String>,
 }
 
-impl fmt::Display for EnhancedParseError {
+impl fmt::Display for ParseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if let Some(location) = &self.location {
             write!(
@@ -69,12 +69,16 @@ impl fmt::Display for EnhancedParseError {
     }
 }
 
-impl fmt::Display for EnhancedValidationError {
+impl fmt::Display for ValidationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Validation error: {}", self.message)?;
 
         if !self.related_services.is_empty() {
-            write!(f, "\nAffected services: {}", self.related_services.join(", "))?;
+            write!(
+                f,
+                "\nAffected services: {}",
+                self.related_services.join(", ")
+            )?;
         }
 
         if let Some(suggestion) = &self.suggestion {
@@ -85,7 +89,8 @@ impl fmt::Display for EnhancedValidationError {
     }
 }
 
-impl EnhancedParseError {
+impl ParseError {
+    #[must_use]
     pub fn new(message: String) -> Self {
         Self {
             message,
@@ -95,16 +100,19 @@ impl EnhancedParseError {
         }
     }
 
+    #[must_use]
     pub fn with_location(mut self, line: usize, column: usize) -> Self {
         self.location = Some(ErrorLocation { line, column });
         self
     }
 
+    #[must_use]
     pub fn with_suggestion(mut self, suggestion: String) -> Self {
         self.suggestion = Some(suggestion);
         self
     }
 
+    #[must_use]
     pub fn with_file_content(mut self, content: String) -> Self {
         self.file_content = Some(content);
         self
@@ -112,30 +120,17 @@ impl EnhancedParseError {
 
     fn format_context(&self, content: &str) -> Option<String> {
         let location = self.location.as_ref()?;
-        let lines: Vec<&str> = content.lines().collect();
-
-        if location.line == 0 || location.line > lines.len() {
-            return None;
-        }
-
-        let line_idx = location.line - 1;
-        let line = lines[line_idx];
-
-        let mut result = String::new();
-        let _ = writeln!(result, "   |");
-        let _ = writeln!(result, "{:2} | {line}", location.line);
-        let _ = write!(result, "   | ");
-
-        for _ in 0..location.column.saturating_sub(1) {
-            result.push(' ');
-        }
-        result.push_str("^ Error here");
-
-        Some(result)
+        let line = content.lines().nth(location.line.checked_sub(1)?)?;
+        let padding = " ".repeat(location.column.saturating_sub(1));
+        Some(format!(
+            "   |\n{:2} | {line}\n   | {padding}^ Error here",
+            location.line
+        ))
     }
 }
 
-impl EnhancedValidationError {
+impl ValidationError {
+    #[must_use]
     pub fn new(message: String) -> Self {
         Self {
             message,
@@ -144,20 +139,21 @@ impl EnhancedValidationError {
         }
     }
 
+    #[must_use]
     pub fn with_suggestion(mut self, suggestion: String) -> Self {
         self.suggestion = Some(suggestion);
         self
     }
 
+    #[must_use]
     pub fn with_services(mut self, services: Vec<String>) -> Self {
         self.related_services = services;
         self
     }
 
+    #[must_use]
     pub fn service_reference(service: &str, dependency: &str, available: &[String]) -> Self {
-        let message = format!(
-            "Service '{service}' depends on '{dependency}' which doesn't exist"
-        );
+        let message = format!("Service '{service}' depends on '{dependency}' which doesn't exist");
 
         let suggestion = format!(
             "Available services: {}. Check the service name in your DEPENDS-ON declaration",
@@ -169,10 +165,9 @@ impl EnhancedValidationError {
             .with_services(vec![service.to_string(), dependency.to_string()])
     }
 
+    #[must_use]
     pub fn circular_dependency(service: &str) -> Self {
-        let message = format!(
-            "Circular dependency detected involving service '{service}'"
-        );
+        let message = format!("Circular dependency detected involving service '{service}'");
 
         let suggestion =
             "Check the DEPENDS-ON declarations in your .ath file and remove circular dependencies"
@@ -185,15 +180,7 @@ impl EnhancedValidationError {
 }
 
 impl AthenaError {
-    pub fn parse_error_enhanced(error: EnhancedParseError) -> Self {
-        AthenaError::ParseError(error)
-    }
-
     pub fn config_error<T: Into<String>>(msg: T) -> Self {
         AthenaError::ConfigError(msg.into())
-    }
-
-    pub fn validation_error_enhanced(error: EnhancedValidationError) -> Self {
-        AthenaError::ValidationError(error)
     }
 }

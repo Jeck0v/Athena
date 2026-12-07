@@ -6,14 +6,14 @@ This document details the advanced features and capabilities of Athena, especial
 
 ### Service Type Detection
 
-Athena automatically detects service types based on image patterns and applies appropriate defaults:
+Athena detects the service type from the image's exact base name (registry, namespace, tag and digest ignored) and applies appropriate defaults:
 
-| Pattern | Type | Restart Policy | Health Check Interval | Special Features |
+| Base image name | Type | Restart Policy | Health Check Interval | Special Features |
 |---------|------|----------------|---------------------|------------------|
-| `postgres`, `mysql`, `mongodb`, `mariadb` | Database | `always` | `10s` | Longer startup period (60s) |
+| `postgres`, `mysql`, `mariadb`, `mongo` | Database | `always` | `10s` | Longer startup period (60s) |
 | `redis`, `memcached` | Cache | `always` | `15s` | Fast startup (20s) |
-| `nginx`, `apache`, `traefik`, `haproxy` | Proxy | `always` | `20s` | Standard web timeouts |
-| `node`, `python`, `php`, `ruby`, `java`, `go` | WebApp | `unless-stopped` | `30s` | Extended startup (40s) |
+| `nginx`, `httpd`, `apache`, `traefik`, `haproxy` | Proxy | `always` | `20s` | Standard web timeouts |
+| `node`, `python`, `php`, `ruby`, `golang`, `openjdk` | WebApp | `unless-stopped` | `30s` | Extended startup (40s) |
 | Custom Dockerfile or unknown | Generic | `unless-stopped` | `30s` | Balanced defaults |
 
 ### Example: Database Service
@@ -136,7 +136,6 @@ services:
       athena.project: PROJECT_NAME
       athena.service: app
       athena.type: webapp               # Auto-detected
-      athena.generated: 2025-09-13     # Generation timestamp
 ```
 
 ### Dockerfile-First Approach with Build Arguments
@@ -156,7 +155,7 @@ END SERVICE
 ```yaml
 api:
   build:
-    context: .              # Current directory
+    context: .              # Directory of the generated compose file
     dockerfile: Dockerfile  # Standard Dockerfile name
     args:
       NODE_ENV: production
@@ -169,6 +168,10 @@ api:
   # ... rest of configuration with intelligent defaults
 ```
 
+Each `BUILD-ARGS` name is checked against the `ARG` instructions of the `Dockerfile` next to the
+generated compose file (the one Compose will build). No Dockerfile there: no check. A Dockerfile
+that exists but cannot be read is an error.
+
 **Build Arguments Features:**
 - **Type Safety**: All build args are properly quoted in YAML output
 - **Environment Integration**: Build args work seamlessly with environment variables
@@ -179,11 +182,10 @@ api:
 
 ### Circular Dependency Detection
 
-**Optimized Algorithm:**
-- Iterative DFS (no stack overflow risk)
-- O(V + E) complexity for dependency graph
-- Early termination on cycle detection
-- Detailed error messages with service names
+**Algorithm:**
+- The topological sort (Kahn's algorithm, O(V + E), no recursion) also detects cycles:
+  services it never frees are on a cycle or wait on one
+- The error names a service that is actually on the cycle, not one that merely depends on it
 
 **Example Error:**
 ```
@@ -314,7 +316,6 @@ labels:
   athena.project: PROJECT_NAME       # Project identification
   athena.service: service_name       # Service identification
   athena.type: webapp               # Auto-detected type
-  athena.generated: 2025-09-13      # Generation date
 ```
 
 ### Label-Based Management

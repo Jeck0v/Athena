@@ -5,7 +5,7 @@ edition = "2021"
 authors = ["Athena Team"]
 description = "A powerful CLI tool for DSL-based Docker Compose generation and boilerplate creation"
 license = "MIT"
-repository = "https://github.com/your-org/athena"
+repository = "https://github.com/Jeck0v/Athena"
 keywords = ["cli", "docker", "compose", "devops", "boilerplate"]
 categories = ["command-line-utilities", "development-tools"]
 
@@ -29,9 +29,6 @@ indexmap = { version = "2.2", features = ["serde"] }
 # Error handling
 thiserror = "1.0"
 
-# Utilities
-chrono = { version = "0.4", features = ["serde"] }
-
 [dev-dependencies]
 # Testing
 assert_cmd = "2.0"
@@ -45,3 +42,14 @@ strip = true
 lto = true
 codegen-units = 1
 panic = "abort"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+cognitive_complexity = "warn"
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+indexing_slicing = "warn"

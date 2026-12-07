@@ -27,7 +27,7 @@ ENV-VARIABLE {{REDIS_URL}}
 ENV-VARIABLE {{SECRET_KEY}}
 ENV-VARIABLE {{JWT_SECRET}}
 ENV-VARIABLE {{SENTRY_DSN}}
-DEPENDS-ON database
+DEPENDS-ON database_primary
 DEPENDS-ON redis
 DEPENDS-ON message_queue
 HEALTH-CHECK "curl -f http://localhost:8000/health || exit 1"
@@ -42,7 +42,7 @@ ENV-VARIABLE {{REDIS_URL}}
 ENV-VARIABLE {{SECRET_KEY}}
 ENV-VARIABLE {{JWT_SECRET}}
 ENV-VARIABLE {{SENTRY_DSN}}
-DEPENDS-ON database
+DEPENDS-ON database_primary
 DEPENDS-ON redis
 DEPENDS-ON message_queue
 HEALTH-CHECK "curl -f http://localhost:8000/health || exit 1"
@@ -56,7 +56,7 @@ ENV-VARIABLE {{REDIS_URL}}
 ENV-VARIABLE {{QUEUE_URL}}
 ENV-VARIABLE {{EMAIL_SERVICE_KEY}}
 COMMAND "celery -A app.celery worker --loglevel=info --concurrency=4"
-DEPENDS-ON database
+DEPENDS-ON database_primary
 DEPENDS-ON redis
 DEPENDS-ON message_queue
 RESTART-POLICY unless-stopped
@@ -68,7 +68,7 @@ ENV-VARIABLE {{DATABASE_URL}}
 ENV-VARIABLE {{REDIS_URL}}
 ENV-VARIABLE {{QUEUE_URL}}
 COMMAND "celery -A app.celery beat --loglevel=info"
-DEPENDS-ON database
+DEPENDS-ON database_primary
 DEPENDS-ON redis
 DEPENDS-ON message_queue
 RESTART-POLICY unless-stopped

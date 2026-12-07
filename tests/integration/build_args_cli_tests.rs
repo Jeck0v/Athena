@@ -1,82 +1,36 @@
-use assert_cmd::Command;
-use serde_yaml::Value;
-use std::fs;
-use std::path::Path;
-use tempfile::TempDir;
+use crate::integration::common::{athena, build_yaml, write_file};
 use pretty_assertions::assert_eq;
+use std::fs;
+use std::process::Output;
+use tempfile::TempDir;
 
-/// Helper to load test fixtures
-fn load_fixture(name: &str) -> String {
-    let fixture_path = Path::new("tests/fixtures").join(name);
-    std::fs::read_to_string(&fixture_path)
-        .unwrap_or_else(|_| panic!("Failed to load fixture: {}", fixture_path.display()))
-}
+const BASIC: &str = include_str!("../fixtures/build_args_basic.ath");
 
-/// Helper to create temporary file in test directory
-fn create_test_file(temp_dir: &TempDir, filename: &str, content: &str) -> String {
-    let file_path = temp_dir.path().join(filename);
-    fs::write(&file_path, content).expect("Failed to create test file");
-    file_path.to_string_lossy().to_string()
-}
-
-/// Helper to parse generated YAML
-fn parse_yaml(yaml: &str) -> Value {
-    serde_yaml::from_str(yaml)
-        .unwrap_or_else(|e| panic!("Failed to parse YAML: {}", e))
+/// Runs `athena build` in a tempdir holding `dockerfile` next to the default output.
+fn build_with_dockerfile(temp_dir: &TempDir, dockerfile: &str, ath: &str) -> Output {
+    write_file(temp_dir, "Dockerfile", dockerfile);
+    let ath_file = write_file(temp_dir, "test.ath", ath);
+    athena()
+        .current_dir(temp_dir)
+        .arg("build")
+        .arg(&ath_file)
+        .output()
+        .expect("Failed to execute command")
 }
 
 #[test]
 fn test_build_args_basic_cli() {
-    let temp_dir = TempDir::new().expect("Failed to create temp directory");
-    
-    // Create test file
-    let fixture_content = load_fixture("build_args_basic.ath");
-    let test_file = create_test_file(&temp_dir, "test.ath", &fixture_content);
-    
-    // Run athena build
-    let mut cmd = Command::cargo_bin("athena").unwrap();
-    let output = cmd
-        .arg("build")
-        .arg(&test_file)
-        .current_dir(temp_dir.path())
-        .output()
-        .expect("Failed to execute command");
-    
-    // Should succeed
-    if !output.status.success() {
-        eprintln!("STDOUT: {}", String::from_utf8_lossy(&output.stdout));
-        eprintln!("STDERR: {}", String::from_utf8_lossy(&output.stderr));
-        panic!("Command failed with status: {}", output.status);
-    }
-    
-    // Check that docker-compose.yml was generated
-    let compose_file = temp_dir.path().join("docker-compose.yml");
-    assert!(compose_file.exists(), "docker-compose.yml should be generated");
-    
-    // Verify content
-    let yaml_content = fs::read_to_string(&compose_file).unwrap();
-    let parsed = parse_yaml(&yaml_content);
-    
-    // Check service has build configuration with args
-    let services = parsed["services"].as_mapping().unwrap();
-    let api_service = services.get(&Value::String("api".to_string())).unwrap();
-    
-    let build_config = api_service.get("build").expect("Should have build config");
-    let args = build_config.get("args").expect("Should have args");
-    let args_map = args.as_mapping().unwrap();
-    
-    assert_eq!(args_map.get(&Value::String("NODE_ENV".to_string())),
-               Some(&Value::String("production".to_string())));
-    assert_eq!(args_map.get(&Value::String("PORT".to_string())),
-               Some(&Value::String("3000".to_string())));
+    let parsed = build_yaml(BASIC);
+
+    let args = &parsed["services"]["api"]["build"]["args"];
+    assert_eq!(args["NODE_ENV"], "production");
+    assert_eq!(args["PORT"], "3000");
 }
 
 #[test]
 fn test_build_args_with_dockerfile_validation_success() {
     let temp_dir = TempDir::new().expect("Failed to create temp directory");
-    
-    // Create a matching Dockerfile
-    let dockerfile_content = r#"
+    let dockerfile = r#"
 FROM node:18-alpine
 
 ARG NODE_ENV=production
@@ -85,25 +39,16 @@ ARG PORT=3000
 WORKDIR /app
 CMD ["npm", "start"]
     "#;
-    create_test_file(&temp_dir, "Dockerfile", dockerfile_content);
-    
-    // Create athena file with matching build args
-    let fixture_content = load_fixture("build_args_basic.ath");
-    let test_file = create_test_file(&temp_dir, "test.ath", &fixture_content);
-    
-    // Should succeed with validation
-    let mut cmd = Command::cargo_bin("athena").unwrap();
-    cmd.arg("build")
-        .arg(&test_file)
-        .current_dir(temp_dir.path())
-        .assert()
-        .success();
-    
-    // Verify docker-compose.yml was generated
-    let compose_file = temp_dir.path().join("docker-compose.yml");
-    assert!(compose_file.exists());
-    
-    let yaml_content = fs::read_to_string(&compose_file).unwrap();
+
+    let output = build_with_dockerfile(&temp_dir, dockerfile, BASIC);
+
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let yaml_content = fs::read_to_string(temp_dir.path().join("docker-compose.yml"))
+        .expect("docker-compose.yml should be generated");
     assert!(yaml_content.contains("NODE_ENV: production"));
     assert!(yaml_content.contains("PORT: '3000'"));
 }
@@ -111,30 +56,22 @@ CMD ["npm", "start"]
 #[test]
 fn test_build_args_with_dockerfile_validation_failure() {
     let temp_dir = TempDir::new().expect("Failed to create temp directory");
-    
-    // Create Dockerfile with specific ARGs
-    let dockerfile_content = r#"
+    let dockerfile = r"
 FROM node:18-alpine
 ARG NODE_ENV=production
 ARG PORT=3000
-    "#;
-    create_test_file(&temp_dir, "Dockerfile", dockerfile_content);
-    
-    // Create athena file with mismatched build args
-    let fixture_content = load_fixture("build_args_invalid.ath");
-    let test_file = create_test_file(&temp_dir, "test.ath", &fixture_content);
-    
-    // Should fail validation
-    let mut cmd = Command::cargo_bin("athena").unwrap();
-    let output = cmd
-        .arg("build")
-        .arg(&test_file)
-        .current_dir(temp_dir.path())
-        .output()
-        .expect("Failed to execute command");
-    
-    assert!(!output.status.success(), "Should fail with invalid build args");
-    
+    ";
+
+    let output = build_with_dockerfile(
+        &temp_dir,
+        dockerfile,
+        include_str!("../fixtures/build_args_invalid.ath"),
+    );
+
+    assert!(
+        !output.status.success(),
+        "Should fail with invalid build args"
+    );
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("BUILD-ARGS validation failed"));
     assert!(stderr.contains("INVALID_ARG"));
@@ -143,144 +80,105 @@ ARG PORT=3000
 
 #[test]
 fn test_build_args_without_dockerfile_succeeds() {
+    // No Dockerfile in the build directory: validation is skipped
+    build_yaml(BASIC);
+}
+
+/// Compose resolves `build.context: .` from the compose file, so the Dockerfile next to
+/// `-o` is the one checked, not the one in the current directory.
+#[test]
+fn test_build_args_checked_against_dockerfile_next_to_output() {
     let temp_dir = TempDir::new().expect("Failed to create temp directory");
-    
-    // No Dockerfile created - validation should be skipped
-    let fixture_content = load_fixture("build_args_basic.ath");
-    let test_file = create_test_file(&temp_dir, "test.ath", &fixture_content);
-    
-    // Should succeed (validation skipped)
-    let mut cmd = Command::cargo_bin("athena").unwrap();
-    cmd.arg("build")
-        .arg(&test_file)
-        .current_dir(temp_dir.path())
+    write_file(&temp_dir, "Dockerfile", "FROM node\nARG OTHER\n");
+    fs::create_dir(temp_dir.path().join("out")).expect("Failed to create out/");
+    // several pairs on one line, lowercase keyword: both declare an ARG
+    write_file(
+        &temp_dir,
+        "out/Dockerfile",
+        "FROM node\nARG NODE_ENV=dev OTHER=1\narg PORT\n",
+    );
+    let ath_file = write_file(&temp_dir, "test.ath", BASIC);
+
+    athena()
+        .current_dir(&temp_dir)
+        .arg("build")
+        .arg(&ath_file)
+        .arg("-o")
+        .arg(temp_dir.path().join("out").join("docker-compose.yml"))
         .assert()
         .success();
-    
-    // Should still generate docker-compose.yml
-    let compose_file = temp_dir.path().join("docker-compose.yml");
-    assert!(compose_file.exists());
+}
+
+#[test]
+fn test_unreadable_dockerfile_is_an_error() {
+    let temp_dir = TempDir::new().expect("Failed to create temp directory");
+    // a directory named Dockerfile exists but cannot be read as a file, on every OS
+    fs::create_dir(temp_dir.path().join("Dockerfile")).expect("Failed to create dir");
+    let ath_file = write_file(&temp_dir, "test.ath", BASIC);
+
+    let output = athena()
+        .current_dir(&temp_dir)
+        .arg("build")
+        .arg(&ath_file)
+        .output()
+        .expect("Failed to execute command");
+
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("Cannot read") && stderr.contains("Dockerfile"),
+        "{stderr}"
+    );
 }
 
 #[test]
 fn test_build_args_multiple_services() {
-    let temp_dir = TempDir::new().expect("Failed to create temp directory");
-    
-    let fixture_content = load_fixture("build_args_multiple_services.ath");
-    let test_file = create_test_file(&temp_dir, "test.ath", &fixture_content);
-    
-    let mut cmd = Command::cargo_bin("athena").unwrap();
-    cmd.arg("build")
-        .arg(&test_file)
-        .current_dir(temp_dir.path())
-        .assert()
-        .success();
-    
-    // Verify docker-compose.yml content
-    let compose_file = temp_dir.path().join("docker-compose.yml");
-    let yaml_content = fs::read_to_string(&compose_file).unwrap();
-    let parsed = parse_yaml(&yaml_content);
-    
-    let services = parsed["services"].as_mapping().unwrap();
-    
-    // Check frontend service
-    let frontend = services.get(&Value::String("frontend".to_string())).unwrap();
-    let frontend_build = frontend.get("build").expect("Frontend should have build");
-    assert!(frontend_build.get("args").is_some());
-    
-    // Check api service
-    let api = services.get(&Value::String("api".to_string())).unwrap(); 
-    let api_build = api.get("build").expect("API should have build");
-    assert!(api_build.get("args").is_some());
-    
-    // Check database service (should use image)
-    let database = services.get(&Value::String("database".to_string())).unwrap();
-    assert!(database.get("build").is_none());
-    assert_eq!(database.get("image").unwrap(), "postgres:15");
+    let parsed = build_yaml(include_str!("../fixtures/build_args_multiple_services.ath"));
+    let services = &parsed["services"];
+
+    assert!(services["frontend"]["build"].get("args").is_some());
+    assert!(services["api"]["build"].get("args").is_some());
+    // database uses an image, not a build
+    assert!(services["database"].get("build").is_none());
+    assert_eq!(services["database"]["image"], "postgres:15");
 }
 
 #[test]
 fn test_build_args_with_image_precedence() {
-    let temp_dir = TempDir::new().expect("Failed to create temp directory");
-    
-    let fixture_content = load_fixture("build_args_with_image.ath");
-    let test_file = create_test_file(&temp_dir, "test.ath", &fixture_content);
-    
-    let mut cmd = Command::cargo_bin("athena").unwrap();
-    cmd.arg("build")
-        .arg(&test_file)
-        .current_dir(temp_dir.path())
-        .assert()
-        .success();
-    
-    // Verify that build takes precedence over image when BUILD-ARGS present
-    let compose_file = temp_dir.path().join("docker-compose.yml");
-    let yaml_content = fs::read_to_string(&compose_file).unwrap();
-    let parsed = parse_yaml(&yaml_content);
-    
-    let services = parsed["services"].as_mapping().unwrap();
-    let api = services.get(&Value::String("api".to_string())).unwrap();
-    
-    // Should use build config, not image
+    let parsed = build_yaml(include_str!("../fixtures/build_args_with_image.ath"));
+    let api = &parsed["services"]["api"];
+
+    // BUILD-ARGS present: build takes precedence over image
     assert!(api.get("build").is_some());
     assert!(api.get("image").is_none());
-    
-    let build_config = api.get("build").unwrap();
-    let args = build_config.get("args").unwrap();
-    assert!(args.as_mapping().unwrap().contains_key(&Value::String("NODE_ENV".to_string())));
+    assert!(api["build"]["args"].get("NODE_ENV").is_some());
 }
 
 #[test]
 fn test_build_args_complex_scenario() {
-    let temp_dir = TempDir::new().expect("Failed to create temp directory");
-    
-    let fixture_content = load_fixture("build_args_complex.ath");
-    let test_file = create_test_file(&temp_dir, "test.ath", &fixture_content);
-    
-    let mut cmd = Command::cargo_bin("athena").unwrap();
-    cmd.arg("build")
-        .arg(&test_file)
-        .current_dir(temp_dir.path())
-        .assert()
-        .success();
-    
-    // Verify comprehensive configuration
-    let compose_file = temp_dir.path().join("docker-compose.yml");
-    let yaml_content = fs::read_to_string(&compose_file).unwrap();
-    let parsed = parse_yaml(&yaml_content);
-    
-    // Check project name and network
+    let parsed = build_yaml(include_str!("../fixtures/build_args_complex.ath"));
+
     assert_eq!(parsed["name"], "build-args-complex");
-    
-    let networks = parsed["networks"].as_mapping().unwrap();
-    assert!(networks.contains_key(&Value::String("custom_network".to_string())));
-    
-    // Check all services are present
-    let services = parsed["services"].as_mapping().unwrap();
-    assert!(services.contains_key(&Value::String("web_server".to_string())));
-    assert!(services.contains_key(&Value::String("app".to_string())));
-    assert!(services.contains_key(&Value::String("redis".to_string())));
-    assert!(services.contains_key(&Value::String("cache".to_string())));
-    
-    // Check web_server has multiple build args
-    let web_server = services.get(&Value::String("web_server".to_string())).unwrap();
-    let web_build = web_server.get("build").unwrap();
-    let web_args = web_build.get("args").unwrap().as_mapping().unwrap();
+    assert!(parsed["networks"].get("custom_network").is_some());
+    let services = &parsed["services"];
+    for name in ["web_server", "app", "redis", "cache"] {
+        assert!(services.get(name).is_some(), "Should contain {name}");
+    }
+    let web_args = services["web_server"]["build"]["args"]
+        .as_mapping()
+        .expect("args");
     assert_eq!(web_args.len(), 3);
 }
 
 #[test]
 fn test_validate_command_with_build_args() {
     let temp_dir = TempDir::new().expect("Failed to create temp directory");
-    
-    let fixture_content = load_fixture("build_args_basic.ath");
-    let test_file = create_test_file(&temp_dir, "test.ath", &fixture_content);
-    
-    // Test validate command
-    let mut cmd = Command::cargo_bin("athena").unwrap();
-    cmd.arg("validate")
+    let test_file = write_file(&temp_dir, "test.ath", BASIC);
+
+    athena()
+        .arg("validate")
         .arg(&test_file)
-        .current_dir(temp_dir.path())
+        .current_dir(&temp_dir)
         .assert()
         .success();
 }
@@ -288,106 +186,57 @@ fn test_validate_command_with_build_args() {
 #[test]
 fn test_verbose_output_with_build_args() {
     let temp_dir = TempDir::new().expect("Failed to create temp directory");
-    
-    let fixture_content = load_fixture("build_args_basic.ath");
-    let test_file = create_test_file(&temp_dir, "test.ath", &fixture_content);
-    
-    // Test with --verbose flag
-    let mut cmd = Command::cargo_bin("athena").unwrap();
-    let output = cmd
+    let test_file = write_file(&temp_dir, "test.ath", BASIC);
+
+    let output = athena()
         .arg("--verbose")
         .arg("build")
         .arg(&test_file)
-        .current_dir(temp_dir.path())
+        .current_dir(&temp_dir)
         .output()
         .expect("Failed to execute command");
-    
+
     assert!(output.status.success());
-    
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("Reading Athena file"));
     assert!(stdout.contains("services"));
 }
 
+const SIMILARITY_ERROR_PARTS: [&str; 14] = [
+    "Error:",
+    "BUILD-ARGS validation failed",
+    "Available ARGs",
+    "api",
+    // the typos, in the same error
+    "NODEJS_VERSION",
+    "NODE_ENVIRONMENT",
+    // every declared ARG is listed
+    "NODE_VERSION",
+    "NODE_ENV",
+    "API_PORT",
+    "DATABASE_URL",
+    "BUILD_VERSION",
+    "APP_NAME",
+    "Suggestion:",
+    "correspond to ARG declarations",
+];
+
 #[test]
 fn test_build_args_intelligent_similarity_suggestions() {
     let temp_dir = TempDir::new().expect("Failed to create temp directory");
-    
-    // Create Dockerfile with ARGs that have common typo patterns
-    let dockerfile_content = r#"
-FROM node:18-alpine
+    let dockerfile = include_str!("../fixtures/build_args_similarity.Dockerfile");
+    let ath = include_str!("../fixtures/build_args_similarity.ath");
+    let output = build_with_dockerfile(&temp_dir, dockerfile, ath);
 
-# Common ARG names that people often mistype
-ARG NODE_VERSION=18
-ARG NODE_ENV=production
-ARG API_PORT=3000
-ARG DATABASE_URL
-ARG BUILD_VERSION=1.0.0
-ARG APP_NAME="MyApp"
-
-WORKDIR /app
-CMD ["npm", "start"]
-    "#;
-    create_test_file(&temp_dir, "Dockerfile", dockerfile_content);
-    
-    // Create .ath file with common typos that should trigger smart suggestions
-    let ath_content = r#"
-DEPLOYMENT-ID SIMILARITY_TEST
-VERSION-ID 1.0.0
-
-SERVICES SECTION
-
-SERVICE api
-BUILD-ARGS NODEJS_VERSION="20" NODE_ENVIRONMENT="dev" API_URL="http://test" DB_URL="postgres://test"
-PORT-MAPPING 3000 TO 3000
-END SERVICE
-    "#;
-    let test_file = create_test_file(&temp_dir, "test.ath", &ath_content);
-    
-    // Should fail with intelligent suggestions
-    let mut cmd = Command::cargo_bin("athena").unwrap();
-    let output = cmd
-        .arg("build")
-        .arg(&test_file)
-        .current_dir(temp_dir.path())
-        .output()
-        .expect("Failed to execute command");
-    
-    assert!(!output.status.success(), "Should fail with invalid build args");
-    
+    assert!(
+        !output.status.success(),
+        "Should fail with invalid build args"
+    );
     let stderr = String::from_utf8_lossy(&output.stderr);
-    
-    // Verify intelligent error reporting
-    assert!(stderr.contains("BUILD-ARGS validation failed"), "Should contain validation error");
-    assert!(stderr.contains("NODEJS_VERSION"), "Should mention the typo");
-    assert!(stderr.contains("NODE_ENVIRONMENT"), "Should mention the typo");
-    assert!(stderr.contains("Available ARGs"), "Should list available ARGs");
-    
-    // Check that all the actual ARGs are listed
-    assert!(stderr.contains("NODE_VERSION"), "Should list correct ARG");
-    assert!(stderr.contains("NODE_ENV"), "Should list correct ARG");  
-    assert!(stderr.contains("API_PORT"), "Should list correct ARG");
-    assert!(stderr.contains("DATABASE_URL"), "Should list correct ARG");
-    assert!(stderr.contains("BUILD_VERSION"), "Should list correct ARG");
-    assert!(stderr.contains("APP_NAME"), "Should list correct ARG");
-    
-    // Verify specific services are mentioned
-    assert!(stderr.contains("api"), "Should mention the failing service");
-    
-    // Check suggestions are provided
-    assert!(stderr.contains("Suggestion:"), "Should provide helpful suggestions");
-    assert!(stderr.contains("correspond to ARG declarations"), "Should explain the issue");
-    
-    // Verify that the error is comprehensive and actionable
-    let error_lines: Vec<&str> = stderr.lines().collect();
-    let error_content = error_lines.join(" ");
-    
-    // Should mention multiple invalid args
-    assert!(error_content.contains("NODEJS_VERSION") && error_content.contains("NODE_ENVIRONMENT"),
-            "Should mention multiple invalid args in the same error");
-    
-    // Verify the error format is user-friendly
-    assert!(stderr.contains("Error:"), "Should start with Error:");
-    
-    println!("Full error output for verification:\n{}", stderr);
+    for expected in SIMILARITY_ERROR_PARTS {
+        assert!(
+            stderr.contains(expected),
+            "Missing '{expected}' in:\n{stderr}"
+        );
+    }
 }

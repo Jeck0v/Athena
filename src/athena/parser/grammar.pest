@@ -14,19 +14,16 @@ version_id = { "VERSION-ID" ~ version_string }
 
 // Environment section  
 environment_section = { "ENVIRONMENT" ~ "SECTION" ~ environment_item* }
-environment_item = { network_name | volume_def | secret_def }
-network_name = { "NETWORK-NAME" ~ identifier ~ network_options? }
-volume_def = { "VOLUME" ~ identifier ~ volume_options? }
-secret_def = { "SECRET" ~ identifier ~ string_value }
+environment_item = { network_name | volume_def }
+network_name = { "NETWORK-NAME" ~ identifier ~ network_option* }
+volume_def = { "VOLUME" ~ identifier }
 
-// Network options for Docker Swarm overlay support
-network_options = { network_option+ }
-network_option = { 
-    ("DRIVER" ~ network_driver) |
-    ("ATTACHABLE" ~ boolean_value) |
-    ("ENCRYPTED" ~ boolean_value) |
-    ("INGRESS" ~ boolean_value)
-}
+// Network options for Docker Swarm overlay support: one named rule per option
+network_option = _{ driver_option | attachable_option | encrypted_option | ingress_option }
+driver_option = { "DRIVER" ~ network_driver }
+attachable_option = { "ATTACHABLE" ~ boolean_value }
+encrypted_option = { "ENCRYPTED" ~ boolean_value }
+ingress_option = { "INGRESS" ~ boolean_value }
 network_driver = { "BRIDGE" | "OVERLAY" | "HOST" | "NONE" }
 
 // Services section
@@ -62,42 +59,45 @@ depends_on = { "DEPENDS-ON" ~ identifier }
 health_check = { "HEALTH-CHECK" ~ string_value }
 restart_policy = { "RESTART-POLICY" ~ restart_value }
 resource_limits = { "RESOURCE-LIMITS" ~ "CPU" ~ string_value ~ "MEMORY" ~ string_value }
-build_args = { "BUILD-ARGS" ~ build_arg_pair+ }
-build_arg_pair = { identifier ~ "=" ~ string_value }
+build_args = { "BUILD-ARGS" ~ kv_pair+ }
+kv_pair = { identifier ~ "=" ~ string_value }
 
 // Docker Swarm specific directives
 swarm_replicas = { "REPLICAS" ~ number }
-swarm_update_config = { "UPDATE-CONFIG" ~ update_config_options+ }
-swarm_labels = { "SWARM-LABELS" ~ swarm_label_pair+ }
+swarm_update_config = { "UPDATE-CONFIG" ~ update_option+ }
+swarm_labels = { "SWARM-LABELS" ~ kv_pair+ }
 
-// Update configuration options
-update_config_options = { 
-    ("PARALLELISM" ~ number) |
-    ("DELAY" ~ time_value) |
-    ("FAILURE-ACTION" ~ failure_action) |
-    ("MONITOR" ~ time_value) |
-    ("MAX-FAILURE-RATIO" ~ decimal_value)
+// Update configuration options: one named rule per option
+update_option = _{
+    parallelism_option | delay_option | failure_action_option | monitor_option |
+    max_failure_ratio_option
 }
-
-// Swarm label pairs
-swarm_label_pair = { identifier ~ "=" ~ string_value }
+parallelism_option = { "PARALLELISM" ~ number }
+delay_option = { "DELAY" ~ time_value }
+failure_action_option = { "FAILURE-ACTION" ~ failure_action }
+monitor_option = { "MONITOR" ~ time_value }
+max_failure_ratio_option = { "MAX-FAILURE-RATIO" ~ decimal_value }
 
 // Failure actions for update config
 failure_action = { "CONTINUE" | "PAUSE" | "ROLLBACK" }
 
 // Base types
 identifier = @{ (ASCII_ALPHA | "_") ~ (ASCII_ALPHANUMERIC | "_" | "-")* }
-string_value = @{ 
-    ("\"" ~ (!("\"") ~ ANY)* ~ "\"") | 
-    (!(WHITESPACE | "END" | "SERVICE" | "TO" | "CPU" | "MEMORY" | "PARALLELISM" | "DELAY" | "FAILURE-ACTION" | "MONITOR" | "MAX-FAILURE-RATIO" | "DRIVER" | "ATTACHABLE" | "ENCRYPTED" | "INGRESS") ~ ANY)+
+// An unquoted value runs to the next whitespace. It may contain a keyword (`myrepo/TOOLS`),
+// but cannot be one: a missing value must not swallow the next `TO` or `END`.
+string_value = @{
+    ("\"" ~ (!("\"") ~ ANY)* ~ "\"") |
+    (!(value_keyword ~ (WHITESPACE | EOI)) ~ (!WHITESPACE ~ ANY)+)
 }
+value_keyword = _{ "END" | "SERVICE" | "TO" | "CPU" | "MEMORY" | "PARALLELISM" | "DELAY" | "FAILURE-ACTION" | "MONITOR" | "MAX-FAILURE-RATIO" | "DRIVER" | "ATTACHABLE" | "ENCRYPTED" | "INGRESS" }
 template_var = @{ "{{" ~ identifier ~ "}}" }
 number = @{ ASCII_DIGIT+ }
 decimal_value = @{ ASCII_DIGIT+ ~ ("." ~ ASCII_DIGIT+)? }
 time_value = @{ ASCII_DIGIT+ ~ ("s" | "m" | "h") }
 boolean_value = { "TRUE" | "FALSE" }
 version_string = @{ ASCII_DIGIT+ ~ "." ~ ASCII_DIGIT+ ~ ("." ~ ASCII_DIGIT+)? }
-port_protocol = { "(" ~ ("tcp" | "udp") ~ ")" }
+port_protocol = { "(" ~ protocol ~ ")" }
+protocol = { "tcp" | "udp" }
 volume_options = { "(" ~ volume_option ~ ("," ~ volume_option)* ~ ")" }
 volume_option = { "ro" | "rw" | "z" | "Z" }
 restart_value = { "always" | "unless-stopped" | "on-failure" | "no" }

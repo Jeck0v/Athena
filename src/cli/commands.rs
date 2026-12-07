@@ -1,30 +1,30 @@
 use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
 
+use crate::athena::dockerfile;
+use crate::athena::generator::compose;
+use crate::athena::parser::ast::AthenaFile;
 use crate::athena::{generate_docker_compose, parse_athena_file, AthenaError, AthenaResult};
 use crate::cli::args::Commands;
-use crate::cli::utils::{auto_detect_ath_file, should_be_verbose};
+use crate::cli::utils::auto_detect_ath_file;
 
+const DEFAULT_OUTPUT: &str = "docker-compose.yml";
+
+/// Verbosity rule, the same for every command: by default print only the result line
+/// (and `Auto-detected: <file>` when the file was guessed); `-v` adds the file read
+/// and a project summary.
+///
+/// # Errors
+///
+/// Returns an error if the `.ath` file cannot be found, read, parsed or validated,
+/// or if the output file cannot be written.
 pub fn execute_command(command: Option<Commands>, verbose: bool) -> AthenaResult<()> {
     match command {
         // Magic command - no argument, auto-detect and build
-        None => {
-            if verbose {
-                println!("Magic mode: Auto-detecting and building...");
-            }
-            execute_build(None, None, false, true)
-        }
-        Some(Commands::Build {
-            input,
-            output,
-            validate_only,
-            quiet,
-        }) => {
-            let verbose = should_be_verbose(quiet);
-            execute_build(input, output, validate_only, verbose)
-        }
-
+        None => execute_build(None, None, verbose),
+        Some(Commands::Build { input, output }) => execute_build(input, output, verbose),
         Some(Commands::Validate { input }) => execute_validate(input, verbose),
-
         Some(Commands::Info {
             examples,
             directives,
@@ -36,228 +36,176 @@ pub fn execute_command(command: Option<Commands>, verbose: bool) -> AthenaResult
 }
 
 fn execute_build(
-    input: Option<std::path::PathBuf>,
-    output: Option<std::path::PathBuf>,
-    validate_only: bool,
+    input: Option<PathBuf>,
+    output: Option<PathBuf>,
     verbose: bool,
 ) -> AthenaResult<()> {
+    let athena_file = load_ath(input, verbose)?;
+    let output_path = match output {
+        Some(path) => path,
+        None => default_output()?,
+    };
+    let dockerfile = read_dockerfile(&output_path, &athena_file)?;
+    let compose_yaml = generate_docker_compose(&athena_file, dockerfile.as_deref())?;
+    fs::write(&output_path, &compose_yaml).map_err(AthenaError::IoError)?;
+    println!("Generated Compose file at: {}", output_path.display());
+    Ok(())
+}
+
+/// Runs every check `build` runs, without writing anything.
+fn execute_validate(input: Option<PathBuf>, verbose: bool) -> AthenaResult<()> {
+    let athena_file = load_ath(input, verbose)?;
+    let dockerfile = read_dockerfile(Path::new(DEFAULT_OUTPUT), &athena_file)?;
+    compose::validate(&athena_file, dockerfile.as_deref())?;
+    println!("Athena file is valid");
+    Ok(())
+}
+
+/// Finds (or takes) the `.ath` file and parses it; `verbose` prints what was read.
+fn load_ath(input: Option<PathBuf>, verbose: bool) -> AthenaResult<AthenaFile> {
     let input = auto_detect_ath_file(input)?;
     if verbose {
         println!("Reading Athena file: {}", input.display());
     }
-
     let content = fs::read_to_string(&input).map_err(AthenaError::IoError)?;
-
-    if verbose {
-        println!("Validating syntax...");
-    }
-
     let athena_file = parse_athena_file(&content)?;
-
     if verbose {
-        println!(
-            "Successfully parsed Athena file with {} services",
-            athena_file.services.services.len()
-        );
+        print_summary(&athena_file);
     }
-
-    if validate_only {
-        println!("Athena file is valid");
-        return Ok(());
-    }
-
-    let compose_yaml = generate_docker_compose(&athena_file)?;
-
-    let output_path = output.unwrap_or_else(|| "docker-compose.yml".into());
-
-    fs::write(&output_path, &compose_yaml).map_err(AthenaError::IoError)?;
-
-    println!("Generated docker-compose.yml at: {}", output_path.display());
-
-    if verbose {
-        println!("Project details:");
-        println!("   - Project name: {}", athena_file.get_project_name());
-        println!("   - Network name: {}", athena_file.get_network_name());
-        println!(
-            "   - Services: {}",
-            athena_file.services.services.len()
-        );
-
-        for service in &athena_file.services.services {
-            println!(
-                "     - {} ({})",
-                service.name,
-                service.image.as_deref().unwrap_or("no image")
-            );
-        }
-    }
-
-    Ok(())
+    Ok(athena_file)
 }
 
-fn execute_validate(input: Option<std::path::PathBuf>, verbose: bool) -> AthenaResult<()> {
-    let input = auto_detect_ath_file(input)?;
-    if verbose {
-        println!("Validating Athena file: {}", input.display());
+fn print_summary(athena_file: &AthenaFile) {
+    let services = &athena_file.services.services;
+    let project = athena_file.get_project_name();
+    println!("Project {project}: {} services", services.len());
+    for service in services {
+        let image = service.image.as_deref().unwrap_or("no image");
+        println!("  - {} ({image})", service.name);
     }
+}
 
-    let content = fs::read_to_string(&input).map_err(AthenaError::IoError)?;
-
-    let athena_file = parse_athena_file(&content)?;
-
-    println!("Athena file is valid");
-
-    if verbose {
-        println!("Project name: {}", athena_file.get_project_name());
-        println!("Services found: {}", athena_file.services.services.len());
-
-        for service in &athena_file.services.services {
-            println!(
-                "  - {}: {}",
-                service.name,
-                service.image.as_deref().unwrap_or("no image")
-            );
-        }
+/// `docker-compose.yml`, unless it exists and was not written by Athena: never overwrite
+/// a hand-written file without an explicit `-o`.
+fn default_output() -> AthenaResult<PathBuf> {
+    let path = PathBuf::from(DEFAULT_OUTPUT);
+    match fs::read_to_string(&path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(path),
+        Err(e) => Err(AthenaError::IoError(e)),
+        Ok(existing) if existing.starts_with(compose::GENERATED_HEADER) => Ok(path),
+        Ok(_) => Err(AthenaError::config_error(format!(
+            "{DEFAULT_OUTPUT} already exists and was not generated by Athena, refusing to \
+             overwrite it. Use -o <file> to write elsewhere, or delete {DEFAULT_OUTPUT} first."
+        ))),
     }
+}
 
-    Ok(())
+/// The Dockerfile Compose will build: `build.context: .` is relative to the compose file.
+/// Read only when BUILD-ARGS need checking; a missing Dockerfile skips the check.
+fn read_dockerfile(output: &Path, athena_file: &AthenaFile) -> AthenaResult<Option<String>> {
+    if athena_file
+        .services
+        .services
+        .iter()
+        .all(|s| s.build_args.is_none())
+    {
+        return Ok(None);
+    }
+    let path = output.with_file_name(dockerfile::DOCKERFILE);
+    match fs::read_to_string(&path) {
+        Ok(content) => Ok(Some(content)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(AthenaError::config_error(format!(
+            "Cannot read {} to check BUILD-ARGS: {e}. Fix its permissions, or move it away \
+             to skip the check.",
+            path.display()
+        ))),
+    }
 }
 
 fn execute_info(examples: bool, directives: bool) {
     if examples {
-        show_examples();
+        print!("{EXAMPLES}");
     } else if directives {
-        show_directives();
+        print!("{DIRECTIVES}");
     } else {
-        show_general_info();
+        print!("{GENERAL_INFO}");
     }
 }
 
-fn show_general_info() {
-    println!("Athena DSL - Docker Compose Generator");
-    println!("====================================");
-    println!();
-    println!("Athena uses a COBOL-inspired DSL to generate Docker Compose files.");
-    println!("The syntax is designed to be readable and maintainable.");
-    println!();
-    println!("Basic structure:");
-    println!("  DEPLOYMENT-ID project_name");
-    println!("  VERSION-ID 1.0.0");
-    println!();
-    println!("  ENVIRONMENT SECTION");
-    println!("  NETWORK-NAME project_network");
-    println!();
-    println!("  SERVICES SECTION");
-    println!("  SERVICE service_name");
-    println!("    IMAGE-ID image:tag");
-    println!("    PORT-MAPPING host_port TO container_port");
-    println!("    ENV-VARIABLE {{{{VARIABLE_NAME}}}}");
-    println!("    COMMAND \"command string\"");
-    println!("  END SERVICE");
-    println!();
-    println!("Use 'athena info --examples' to see complete examples");
-    println!("Use 'athena info --directives' to see all available directives");
-}
+const GENERAL_INFO: &str = "\
+Athena DSL - Docker Compose Generator
+=====================================
 
-fn show_examples() {
-    println!("Athena DSL Examples");
-    println!("==================");
-    println!();
-    println!("Example 1: Simple web application");
-    println!("---------------------------------");
-    println!(
-        r#"DEPLOYMENT-ID WEB_APP
-VERSION-ID 1.0.0
+Athena uses a COBOL-inspired DSL to generate Docker Compose files.
 
-ENVIRONMENT SECTION
-NETWORK-NAME web_app_network
+Basic structure:
+  DEPLOYMENT-ID project_name
+  VERSION-ID 1.0.0
 
-SERVICES SECTION
+  ENVIRONMENT SECTION
+  NETWORK-NAME project_network
 
-SERVICE backend
-IMAGE-ID python:3.11-slim
-PORT-MAPPING 8000 TO 8000
-ENV-VARIABLE {{DATABASE_URL}}
-ENV-VARIABLE {{SECRET_KEY}}
-COMMAND "uvicorn app.main:app --host 0.0.0.0 --port 8000"
-DEPENDS-ON db
-HEALTH-CHECK "curl -f http://localhost:8000/health || exit 1"
-RESTART-POLICY unless-stopped
-END SERVICE
+  SERVICES SECTION
+  SERVICE service_name
+    IMAGE-ID image:tag
+    PORT-MAPPING host_port TO container_port
+    ENV-VARIABLE {{VARIABLE_NAME}}
+    COMMAND \"command string\"
+  END SERVICE
 
-SERVICE db
-IMAGE-ID postgres:15
-PORT-MAPPING 5432 TO 5432
-ENV-VARIABLE {{POSTGRES_USER}}
-ENV-VARIABLE {{POSTGRES_PASSWORD}}
-ENV-VARIABLE {{POSTGRES_DB}}
-VOLUME-MAPPING "./data" TO "/var/lib/postgresql/data"
-RESTART-POLICY unless-stopped
-END SERVICE
-"#
-    );
+Use 'athena info --examples' to see complete examples
+Use 'athena info --directives' to see all available directives
+";
 
-    println!();
-    println!("Example 2: Microservices with resources");
-    println!("---------------------------------------");
-    println!(
-        r#"DEPLOYMENT-ID MICROSERVICES
-VERSION-ID 2.1.0
+// The examples are real files: a test builds every file in examples/.
+const EXAMPLES: &str = concat!(
+    "Athena DSL Examples\n",
+    "===================\n\n",
+    "Example 1: Simple web application (examples/simple-webapp.ath)\n",
+    "--------------------------------------------------------------\n",
+    include_str!("../../examples/simple-webapp.ath"),
+    "\n\nExample 2: Three-tier application (examples/three-tier.ath)\n",
+    "-----------------------------------------------------------\n",
+    include_str!("../../examples/three-tier.ath"),
+    "\n",
+);
+
+const DIRECTIVES: &str = "\
+Athena DSL Directives Reference
+===============================
+
+FILE STRUCTURE
+  DEPLOYMENT-ID <name>     - Project identifier
+  VERSION-ID <version>     - Project version (optional)
 
 ENVIRONMENT SECTION
-NETWORK-NAME microservices_net
+  NETWORK-NAME <name> [DRIVER BRIDGE|OVERLAY|HOST|NONE] [ATTACHABLE|ENCRYPTED|INGRESS TRUE|FALSE]
+  VOLUME <name>            - Define named volume
 
-SERVICES SECTION
+SERVICE DIRECTIVES
+  SERVICE <name> ... END SERVICE - Service definition block
+  IMAGE-ID <image:tag>            - Docker image (none: built from ./Dockerfile)
+  BUILD-ARGS KEY=\"value\" ...      - Build from ./Dockerfile with these ARGs
+  PORT-MAPPING <host> TO <container> [(tcp|udp)] - Port mapping
+  ENV-VARIABLE {{VAR_NAME}}       - Variable taken from the host environment
+  ENV-VARIABLE \"NAME=value\"       - Literal variable
+  COMMAND <command>               - Override container command
+  VOLUME-MAPPING <host> TO <container> [(ro|rw|z|Z)] - Volume mount
+  DEPENDS-ON <service>            - Service dependency
+  HEALTH-CHECK <command>          - Health check command
+  RESTART-POLICY (always|unless-stopped|on-failure|no)
+  RESOURCE-LIMITS CPU <limit> MEMORY <limit> - Resource constraints
 
-SERVICE api
-IMAGE-ID node:18-alpine
-PORT-MAPPING 3000 TO 3000
-ENV-VARIABLE {{NODE_ENV}}
-COMMAND "npm start"
-RESOURCE-LIMITS CPU "0.5" MEMORY "512M"
-END SERVICE
+DOCKER SWARM DIRECTIVES
+  REPLICAS <n>
+  UPDATE-CONFIG [PARALLELISM <n>] [DELAY <time>] [FAILURE-ACTION CONTINUE|PAUSE|ROLLBACK]
+                [MONITOR <time>] [MAX-FAILURE-RATIO <ratio>]
+  SWARM-LABELS key=\"value\" ...
 
-SERVICE redis
-IMAGE-ID redis:7-alpine
-PORT-MAPPING 6379 TO 6379
-VOLUME-MAPPING "./redis-data" TO "/data" (rw)
-END SERVICE
-"#
-    );
-}
-
-fn show_directives() {
-    println!("Athena DSL Directives Reference");
-    println!("==============================");
-    println!();
-
-    println!("FILE STRUCTURE");
-    println!("  DEPLOYMENT-ID <name>     - Project identifier");
-    println!("  VERSION-ID <version>     - Project version (optional)");
-    println!();
-
-    println!("ENVIRONMENT SECTION");
-    println!("  NETWORK-NAME <name>      - Docker network name");
-    println!("  VOLUME <name>            - Define named volume");
-    println!("  SECRET <name> <value>    - Define secret value");
-    println!();
-
-    println!("SERVICE DIRECTIVES");
-    println!("  SERVICE <name> ... END SERVICE - Service definition block");
-    println!("  IMAGE-ID <image:tag>            - Docker image");
-    println!("  PORT-MAPPING <host> TO <container> [(tcp|udp)] - Port mapping");
-    println!("  ENV-VARIABLE {{VAR_NAME}}       - Environment variable template");
-    println!("  COMMAND <command>               - Override container command");
-    println!("  VOLUME-MAPPING <host> TO <container> [(ro|rw)] - Volume mount");
-    println!("  DEPENDS-ON <service>            - Service dependency");
-    println!("  HEALTH-CHECK <command>          - Health check command");
-    println!("  RESTART-POLICY (always|unless-stopped|on-failure|no)");
-    println!("  RESOURCE-LIMITS CPU <limit> MEMORY <limit> - Resource constraints");
-    println!();
-
-    println!("EXAMPLES");
-    println!("  PORT-MAPPING 8080 TO 80 (tcp)");
-    println!("  ENV-VARIABLE {{DATABASE_URL}}");
-    println!("  VOLUME-MAPPING \"./data\" TO \"/app/data\" (rw)");
-    println!("  RESOURCE-LIMITS CPU \"0.5\" MEMORY \"1G\"");
-}
+EXAMPLES
+  PORT-MAPPING 8080 TO 80 (tcp)
+  ENV-VARIABLE {{DATABASE_URL}}
+  VOLUME-MAPPING \"./data\" TO \"/app/data\" (rw)
+  RESOURCE-LIMITS CPU \"0.5\" MEMORY \"1G\"
+";

@@ -16,7 +16,8 @@ Our tests focus on **functionality over format**:
 tests/
 ├── integration_tests.rs                # Main integration test entry point
 ├── integration/
-│   ├── mod.rs                          # Module declarations and utilities
+│   ├── mod.rs                          # Module declarations
+│   ├── common.rs                       # Shared helpers: build_yaml, build_err, athena, write_file
 │   ├── cli_commands_test.rs            # Test all CLI commands and options
 │   ├── docker_compose_generation_test.rs # Full Docker Compose generation tests
 │   ├── error_handling_test.rs          # Error case testing and validation
@@ -24,7 +25,7 @@ tests/
 │   ├── build_args_cli_tests.rs         # Dockerfile integration and BUILD-ARGS tests
 │   ├── swarm_features_test.rs          # Docker Swarm support and error handling
 │   └── structural/                     # Organized structural tests (lightweight)
-│       ├── mod.rs                      # Common utilities and module declarations
+│       ├── mod.rs                      # Module declarations
 │       ├── basic_structure.rs          # Basic YAML structure validation
 │       ├── service_configuration.rs    # Service config (env vars, ports, volumes)
 │       ├── networking.rs               # Networks and service dependencies
@@ -271,14 +272,13 @@ cargo test --test integration_tests structural::basic_structure::test_basic_yaml
 // Good: Test what matters
 #[test]
 fn test_service_configuration_structure() {
-    let parsed = run_athena_build_and_parse(&ath_file);
-    let services = parsed["services"].as_mapping().unwrap();
+    let parsed = build_yaml(include_str!("../../fixtures/valid_simple.ath"));
+    let web = &parsed["services"]["web"];
 
     // Test specific functionality
-    assert!(services.contains_key("web"), "Should have web service");
-    assert_eq!(services["web"]["image"], "nginx:alpine");
-    assert!(services["web"]["ports"].is_sequence());
-    assert!(services["web"]["environment"].is_sequence());
+    assert_eq!(web["image"], "nginx:alpine");
+    assert!(web["ports"].is_sequence());
+    assert!(web["environment"].is_sequence());
 }
 
 // Avoid: Brittle snapshot comparison
@@ -294,28 +294,24 @@ fn test_service_configuration_structure() {
 
 ### Test Performance & Statistics
 
-**Current test suite:**
-- **Total tests**: 103 integration tests
-- **CLI tests**: 13 tests (command parsing, help, validation)
-- **Docker Compose generation**: 11 tests (YAML generation, validation, port conflict detection)
-- **Error handling**: 21 tests (comprehensive error scenarios including port conflicts)
-- **Enhanced error handling**: 6 tests (advanced error scenarios with suggestions)
-- **Build args CLI**: 8 tests (Dockerfile integration and validation)
-- **Swarm features**: 21 tests (Docker Swarm support with comprehensive error handling)
-- **Structural tests**: 23 tests (organized in 6 categories including comments)
+**Current test suite** (`cargo test` prints the counts):
+- **CLI tests**: command parsing, help, validation, verbosity
+- **Docker Compose generation**: YAML generation, validation, port conflict detection, every file in `examples/` builds
+- **Error handling**: error scenarios including port conflicts
+- **Enhanced error handling**: error scenarios with suggestions
+- **Build args CLI**: Dockerfile integration and validation
+- **Swarm features**: Docker Swarm support and its error handling
+- **Structural tests**: organized in 7 categories including comments
 - **Execution time**: < 1 second for structural tests
-- **Test organization**: Modular structure for easy maintenance
-
-**Test breakdown by category:**
 
 **Structural tests:**
-- `basic_structure.rs`: 2 tests (YAML structure, service count validation)
-- `service_configuration.rs`: 4 tests (env vars, ports, volumes, service settings)
-- `networking.rs`: 2 tests (network configuration, service dependencies)
-- `policies.rs`: 2 tests (restart policies, health check configurations)
-- `formatting.rs`: 2 tests (YAML validity, readable output formatting)
-- `comments.rs`: 11 tests (comment parsing, edge cases, multi-line comments)
-- `complex_scenarios.rs`: 1 test (complex microservices architecture)
+- `basic_structure.rs`: YAML structure, service count validation
+- `service_configuration.rs`: env vars, ports, volumes, service settings
+- `networking.rs`: network configuration, service dependencies
+- `policies.rs`: restart policies, health check configurations
+- `formatting.rs`: YAML validity, readable output formatting
+- `comments.rs`: comment parsing, edge cases, multi-line comments
+- `complex_scenarios.rs`: complex microservices architecture
 
 ## Port Conflict Detection Tests
 
@@ -369,7 +365,7 @@ As of December 2025, Athena includes comprehensive Docker Swarm support with ext
 
 ### Test Coverage (`swarm_features_test.rs`)
 
-#### Success Scenarios (8 tests):
+#### Success Scenarios:
 - **`test_swarm_replicas_parsing`**: Validates REPLICAS directive parsing
 - **`test_swarm_update_config_parsing`**: Tests UPDATE-CONFIG with all options
 - **`test_swarm_labels_parsing`**: Verifies SWARM-LABELS functionality
@@ -379,7 +375,7 @@ As of December 2025, Athena includes comprehensive Docker Swarm support with ext
 - **`test_swarm_labels_without_quotes_should_work`**: Flexible label parsing
 - **`test_conflicting_swarm_and_compose_features`**: Feature coexistence
 
-#### Error Handling Tests (13 tests):
+#### Error Handling Tests:
 **Replica Validation:**
 - **`test_invalid_replica_negative_number`**: Catches `REPLICAS -5`
 - **`test_invalid_replica_extremely_large_number`**: Catches overflow numbers

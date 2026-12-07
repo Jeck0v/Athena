@@ -1,27 +1,26 @@
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct AthenaFile {
     pub deployment: Option<DeploymentSection>,
     pub environment: Option<EnvironmentSection>,
     pub services: ServicesSection,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct DeploymentSection {
     pub deployment_id: String,
     pub version_id: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default)]
 pub struct EnvironmentSection {
     pub networks: Vec<NetworkDefinition>,
     pub volumes: Vec<VolumeDefinition>,
-    pub secrets: HashMap<String, String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default)]
 pub struct NetworkDefinition {
     pub name: String,
     pub driver: Option<NetworkDriver>,
@@ -30,26 +29,29 @@ pub struct NetworkDefinition {
     pub ingress: Option<bool>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+// The DSL keywords and the Compose values are the variant names in lowercase: serde reads
+// them (parser) and writes them (generator).
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum NetworkDriver {
+    #[default]
     Bridge,
     Overlay,
     Host,
     None,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct VolumeDefinition {
     pub name: String,
-    pub options: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct ServicesSection {
     pub services: Vec<Service>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct Service {
     pub name: String,
     pub image: Option<String>,
@@ -61,38 +63,39 @@ pub struct Service {
     pub health_check: Option<String>,
     pub restart: Option<RestartPolicy>,
     pub resources: Option<ResourceLimits>,
-    pub build_args: Option<HashMap<String, String>>,
+    pub build_args: Option<BTreeMap<String, String>>,
     pub swarm_config: Option<SwarmConfig>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct PortMapping {
     pub host_port: u16,
     pub container_port: u16,
     pub protocol: Protocol,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Protocol {
-    #[default]
     Tcp,
     Udp,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EnvironmentVariable {
-    Template(String),     // {{VAR_NAME}}
-    Literal(String),      // "actual value"
+    Template(String), // {{VAR_NAME}}
+    Literal(String),  // "actual value"
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct VolumeMapping {
     pub host_path: String,
     pub container_path: String,
     pub options: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum RestartPolicy {
     Always,
     UnlessStopped,
@@ -100,20 +103,20 @@ pub enum RestartPolicy {
     No,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct ResourceLimits {
     pub cpu: String,
     pub memory: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct SwarmConfig {
     pub replicas: Option<u32>,
     pub update_config: Option<UpdateConfig>,
-    pub labels: Option<HashMap<String, String>>,
+    pub labels: Option<BTreeMap<String, String>>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default)]
 pub struct UpdateConfig {
     pub parallelism: Option<u32>,
     pub delay: Option<String>,
@@ -122,7 +125,8 @@ pub struct UpdateConfig {
     pub max_failure_ratio: Option<f32>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum FailureAction {
     Continue,
     Pause,
@@ -136,6 +140,7 @@ impl Default for AthenaFile {
 }
 
 impl AthenaFile {
+    #[must_use]
     pub fn new() -> Self {
         Self {
             deployment: None,
@@ -146,25 +151,24 @@ impl AthenaFile {
         }
     }
 
+    #[must_use]
     pub fn get_project_name(&self) -> String {
         self.deployment
             .as_ref()
-            .map(|d| d.deployment_id.clone())
-            .unwrap_or_else(|| "athena-project".to_string())
+            .map_or_else(|| "athena-project".to_string(), |d| d.deployment_id.clone())
     }
 
+    #[must_use]
     pub fn get_network_name(&self) -> String {
         self.environment
             .as_ref()
-            .and_then(|e| {
-                e.networks.first().map(|net| net.name.clone())
-            })
+            .and_then(|e| e.networks.first().map(|net| net.name.clone()))
             .unwrap_or_else(|| format!("{}_network", self.get_project_name().to_lowercase()))
     }
-
 }
 
 impl Service {
+    #[must_use]
     pub fn new(name: String) -> Self {
         Self {
             name,
@@ -190,6 +194,7 @@ impl Default for SwarmConfig {
 }
 
 impl SwarmConfig {
+    #[must_use]
     pub fn new() -> Self {
         Self {
             replicas: None,
@@ -198,22 +203,3 @@ impl SwarmConfig {
         }
     }
 }
-
-impl Default for UpdateConfig {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl UpdateConfig {
-    pub fn new() -> Self {
-        Self {
-            parallelism: None,
-            delay: None,
-            failure_action: None,
-            monitor: None,
-            max_failure_ratio: None,
-        }
-    }
-}
-

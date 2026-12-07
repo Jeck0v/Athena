@@ -73,24 +73,29 @@ athena build deploy.ath
 ```bash
 athena build deploy.ath                 # Generate docker-compose.yml
 athena build deploy.ath -o custom.yml   # Custom output file
-athena validate deploy.ath              # Validate syntax only
+athena validate deploy.ath              # Run every build check, write nothing
+athena -v build deploy.ath              # Also print the file read and a project summary
 athena info                             # Show DSL information
 athena info --examples                  # Show usage examples
 athena info --directives                # Show all directives
 ```
 
 If no file is specified, Athena looks for a `.ath` file in the current directory.
+By default each command prints only its result; `-v` works with any command.
+Without `-o`, Athena refuses to overwrite a `docker-compose.yml` it did not generate.
 
 ## What Athena Handles
 
-- **Service type detection** - recognizes Database, Cache, WebApp and Proxy patterns from the image name
-- **Healthchecks** - generates appropriate healthchecks per service type with tuned intervals
+- **Service type detection** - recognizes Database, Cache, WebApp and Proxy images by exact base name (`docker.io/library/postgres:15` → `postgres`)
+- **Healthchecks** - automatic readiness checks for PostgreSQL, MySQL, MariaDB, Redis and MongoDB images (`pg_isready`, `redis-cli ping`...); other services get one only from `HEALTH-CHECK`
 - **Restart policies** - `always` for databases and caches, `unless-stopped` for applications
 - **Network isolation** - automatic bridge network shared across services
 - **Dependency ordering** - services are sorted topologically in the output
 - **Dockerfile fallback** - no image specified means Athena looks for a Dockerfile
+- **BUILD-ARGS check** - each `BUILD-ARGS` name must be declared by an `ARG` in the Dockerfile next to the generated file (skipped when there is no Dockerfile)
 - **Resource limits** - CPU and memory constraints via `RESOURCE-LIMITS`
-- **Metadata labels** - every service is tagged with project, type and generation date
+- **Metadata labels** - every service is tagged with project, service name and type
+- **Reproducible output** - the same `.ath` file always produces the same bytes
 - **Docker Swarm** - replicas, update config and overlay networks when needed
 
 Everything Athena adds is visible in the generated output. No hidden behavior.

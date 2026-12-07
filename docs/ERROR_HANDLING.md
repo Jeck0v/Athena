@@ -79,18 +79,15 @@ SERVICES SECTION
 
 SERVICE backend
 IMAGE-ID "nginx:alpine"
-ENV-VARIABLE INVALID_VAR_FORMAT
+ENV-VARIABLE "debug"
 END SERVICE
 ```
 
-**Enhanced Error Output:**
+**Enhanced Error Output:** a literal needs `NAME=value`, Compose has no value without a name.
 ```
-Error: Parse error at line 7, column 1: Invalid environment variable format
-   |
- 7 | ENV-VARIABLE INVALID_VAR_FORMAT
-   | ^ Error here
+Error: Parse error at line 7, column 14: ENV-VARIABLE "debug" has no variable name
 
-Suggestion: Use ENV-VARIABLE {{VAR_NAME}} for templates or ENV-VARIABLE "literal_value" for literals (not recommended)
+Suggestion: Use ENV-VARIABLE "NAME=debug" for a literal, or ENV-VARIABLE {{NAME}} to take the value from the host environment
 ```
 
 ## Validation Error Examples
