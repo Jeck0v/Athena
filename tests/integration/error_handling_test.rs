@@ -283,20 +283,18 @@ END SERVICE"#,
 #[test]
 #[cfg(unix)]
 fn test_permission_denied_error() {
-    use std::fs;
+    use std::fs::{self, Permissions};
     use std::os::unix::fs::PermissionsExt;
 
     let temp_dir = TempDir::new().expect("Failed to create temp directory");
-    let ath_file = write_file(
-        &temp_dir,
-        "readonly.ath",
-        include_str!("../fixtures/minimal_valid.ath"),
-    );
+    let minimal = include_str!("../fixtures/minimal_valid.ath");
+    let ath_file = write_file(&temp_dir, "readonly.ath", minimal);
     let readonly_dir = temp_dir.path().join("readonly");
     fs::create_dir(&readonly_dir).expect("Failed to create directory");
-    fs::set_permissions(&readonly_dir, fs::Permissions::from_mode(0o444))
-        .expect("Failed to set permissions");
+    fs::set_permissions(&readonly_dir, Permissions::from_mode(0o444)).expect("chmod failed");
 
+    let denied = predicate::str::contains("Check file permissions")
+        .or(predicate::str::contains("Permission denied"));
     athena()
         .arg("build")
         .arg(&ath_file)
@@ -304,11 +302,7 @@ fn test_permission_denied_error() {
         .arg(readonly_dir.join("docker-compose.yml"))
         .assert()
         .failure()
-        .stderr(predicate::str::contains("Error:"))
-        .stderr(
-            predicate::str::contains("Check file permissions")
-                .or(predicate::str::contains("Permission denied")),
-        );
+        .stderr(predicate::str::contains("Error:").and(denied));
 }
 
 #[test]

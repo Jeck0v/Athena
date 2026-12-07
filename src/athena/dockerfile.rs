@@ -131,7 +131,10 @@ RUN echo "ARG NOT_AN_ARG"
     fn test_validate_build_args_success() {
         let dockerfile = "FROM node\nARG NODE_VERSION=18 BUILD_ENV\narg b";
         let args = build_args(&["NODE_VERSION", "BUILD_ENV", "b"]);
-        assert!(validate_build_args_against_dockerfile(&args, dockerfile).is_empty());
+        assert_eq!(
+            validate_build_args_against_dockerfile(&args, dockerfile),
+            Vec::<String>::new()
+        );
     }
 
     #[test]

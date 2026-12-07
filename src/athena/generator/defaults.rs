@@ -442,8 +442,7 @@ mod tests {
             let compose = compose_service(&with_image(image), "net", "proj");
             let cmd = compose
                 .healthcheck
-                .map(|h| h.test.join(" "))
-                .unwrap_or_default();
+                .map_or_else(String::new, |h| h.test.join(" "));
             assert_eq!(cmd.is_empty(), expected.is_none(), "{image}");
             assert!(cmd.contains(expected.unwrap_or_default()), "{image}");
         }
