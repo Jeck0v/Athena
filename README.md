@@ -79,6 +79,7 @@ From source, with [Rust](https://rustup.rs/) (stable): `cargo install --git http
 ```bash
 athena build app.ath              # write docker-compose.yml
 athena build app.ath -o prod.yml  # choose the output file
+athena build app.ath --check      # CI: fail if docker-compose.yml is not what build would write
 athena validate app.ath           # run every check, write nothing
 athena info --directives          # list the DSL directives
 ```

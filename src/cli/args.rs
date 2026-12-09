@@ -29,6 +29,10 @@ pub enum Commands {
         /// Output file path (defaults to docker-compose.yml)
         #[arg(short, long, value_name = "FILE")]
         output: Option<PathBuf>,
+
+        /// Write nothing; fail if the output file differs from what build would write (for CI)
+        #[arg(long)]
+        check: bool,
     },
 
     /// Check an Athena DSL file (syntax and semantics) without writing anything

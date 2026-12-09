@@ -42,6 +42,9 @@ database. The table of names and timings is in the [DSL Reference](DSL_REFERENCE
   `docker compose up` does not recreate containers for nothing.
 - **Safe overwrite**: without `-o`, `build` refuses to replace a `docker-compose.yml` that Athena
   did not generate.
+- **Drift check**: `build --check` writes nothing and exits 1 if the output file is missing, or
+  differs from what `build` would write (`.ath` changed without regenerating, or a hand edit).
+  CRLF line endings (Windows checkout) are not a difference. Use it in CI or a pre-commit hook.
 - **No side effects**: Athena reads the `.ath` (and the Dockerfile), writes one file, and does
   nothing else: no network, no Docker call.
 

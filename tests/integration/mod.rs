@@ -1,4 +1,5 @@
 // Integration test modules
+pub mod build_check_test;
 pub mod cli_commands_test;
 pub mod common;
 pub mod docker_compose_generation_test;

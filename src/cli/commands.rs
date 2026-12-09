@@ -22,8 +22,12 @@ const DEFAULT_OUTPUT: &str = "docker-compose.yml";
 pub fn execute_command(command: Option<Commands>, verbose: bool) -> AthenaResult<()> {
     match command {
         // Magic command - no argument, auto-detect and build
-        None => execute_build(None, None, verbose),
-        Some(Commands::Build { input, output }) => execute_build(input, output, verbose),
+        None => execute_build(None, None, false, verbose),
+        Some(Commands::Build {
+            input,
+            output,
+            check,
+        }) => execute_build(input, output, check, verbose),
         Some(Commands::Validate { input }) => execute_validate(input, verbose),
         Some(Commands::Info {
             examples,
@@ -38,17 +42,47 @@ pub fn execute_command(command: Option<Commands>, verbose: bool) -> AthenaResult
 fn execute_build(
     input: Option<PathBuf>,
     output: Option<PathBuf>,
+    check: bool,
     verbose: bool,
 ) -> AthenaResult<()> {
     let athena_file = load_ath(input, verbose)?;
     let output_path = match output {
         Some(path) => path,
+        // --check writes nothing, so the overwrite guard does not apply
+        None if check => PathBuf::from(DEFAULT_OUTPUT),
         None => default_output()?,
     };
     let dockerfile = read_dockerfile(&output_path, &athena_file)?;
     let compose_yaml = generate_docker_compose(&athena_file, dockerfile.as_deref())?;
+    if check {
+        return check_up_to_date(&output_path, &compose_yaml);
+    }
     fs::write(&output_path, &compose_yaml).map_err(AthenaError::IoError)?;
     println!("Generated Compose file at: {}", output_path.display());
+    Ok(())
+}
+
+/// `build --check`: fails if the file on disk is not exactly what `build` would write.
+fn check_up_to_date(path: &Path, compose_yaml: &str) -> AthenaResult<()> {
+    let existing = match fs::read_to_string(path) {
+        Ok(content) => content,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            return Err(AthenaError::config_error(format!(
+                "{} does not exist. Run athena build (without --check) to create it.",
+                path.display()
+            )))
+        }
+        Err(e) => return Err(AthenaError::IoError(e)),
+    };
+    // A Windows checkout with core.autocrlf turns LF into CRLF: not a real difference
+    if existing.replace("\r\n", "\n") != compose_yaml {
+        return Err(AthenaError::config_error(format!(
+            "{} is out of date or was edited by hand. Run athena build (without --check) \
+             to regenerate it, and commit both files.",
+            path.display()
+        )));
+    }
+    println!("{} is up to date", path.display());
     Ok(())
 }
 
