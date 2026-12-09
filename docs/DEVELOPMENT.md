@@ -13,17 +13,14 @@ cargo test
 Clippy is strict (`pedantic`): functions ≤ 20 lines, cognitive complexity ≤ 15, ≤ 4 parameters,
 no `unwrap`/`expect`/`panic!`/indexing in `src/`. Design for it up front.
 
-## Shortcuts
+Install your local build with `cargo install --path .`.
 
-| Makefile (Linux/macOS) | build.ps1 (Windows) | Does |
-|---|---|---|
-| `make build` | `.\build.ps1 build` | release build |
-| `make test` | `.\build.ps1 test` | `cargo test` |
-| `make dev` | `.\build.ps1 dev` | build, test, `athena info` |
-| `make install` | `.\build.ps1 install` | `cargo install --path .` |
-| `make demo` | `.\build.ps1 demo` | install, then build a demo `.ath` in the current directory |
-| `make check-install` | `.\build.ps1 check-install` | is `athena` on the PATH? |
-| `make clean` / `make uninstall` | `.\build.ps1 clean` / `uninstall` | |
+## Releasing
+
+1. Set `version` in `Cargo.toml` (semver: a removed directive or flag is a major bump) and run `cargo build` to update `Cargo.lock`.
+2. Merge to `main`, then tag that commit: `git tag v2.0.0 && git push origin v2.0.0`.
+3. `release.yml` builds Linux, macOS and Windows binaries and publishes the GitHub release.
+   It fails if the tag differs from the `Cargo.toml` version.
 
 ## Adding or changing a directive
 
