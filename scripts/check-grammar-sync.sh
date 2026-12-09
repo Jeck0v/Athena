@@ -12,7 +12,7 @@ for file in examples/*.ath tests/fixtures/*.ath; do
         continue
     fi
     if ! (cd "$grammar_dir" && tree-sitter parse --quiet "$OLDPWD/$file" > /dev/null); then
-        echo "::error file=$file::Athena parses this file, tree-sitter-athena does not"
+        echo "::error file=$file::$file: Athena parses this file, tree-sitter-athena does not"
         status=1
     fi
 done

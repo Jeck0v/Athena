@@ -39,6 +39,7 @@ database. The table of names and timings is in the [DSL Reference](DSL_REFERENCE
   to the output by default; with
   "Did you mean" suggestions). No Dockerfile: no check.
 - `ENV-VARIABLE "value"` without `NAME=`.
+- `INGRESS TRUE` on a network: Compose cannot create an ingress network.
 
 ## Guarantees
 

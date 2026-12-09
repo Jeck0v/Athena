@@ -1,4 +1,4 @@
-use crate::integration::common::{build_yaml, strings};
+use crate::integration::common::{build_err, build_yaml, strings};
 
 #[test]
 fn test_network_configuration() {
@@ -18,6 +18,35 @@ END SERVICE"#,
     );
 
     assert!(parsed["networks"]["custom_test_network"].is_mapping());
+}
+
+const OVERLAY: &str = "ENVIRONMENT SECTION
+NETWORK-NAME net DRIVER OVERLAY ATTACHABLE TRUE ENCRYPTED TRUE
+NETWORK-NAME plain DRIVER OVERLAY ENCRYPTED FALSE INGRESS FALSE
+SERVICES SECTION
+SERVICE app
+IMAGE-ID alpine
+END SERVICE";
+
+/// Compose has no `encrypted` key: the overlay driver option is the only valid spelling.
+#[test]
+fn test_encrypted_network_uses_driver_opts() {
+    let parsed = build_yaml(OVERLAY);
+
+    let net = &parsed["networks"]["net"];
+    assert_eq!(net["driver_opts"]["encrypted"], "true");
+    assert_eq!(net["attachable"], true);
+    assert!(net.get("encrypted").is_none());
+    // The option's presence encrypts, whatever its value: FALSE must write nothing
+    assert!(parsed["networks"]["plain"].get("driver_opts").is_none());
+}
+
+#[test]
+fn test_ingress_network_is_rejected() {
+    let stderr = build_err(&OVERLAY.replace("INGRESS FALSE", "INGRESS TRUE"));
+
+    assert!(stderr.contains("Network 'plain': INGRESS TRUE cannot be written"));
+    assert!(stderr.contains("Remove INGRESS TRUE"));
 }
 
 #[test]

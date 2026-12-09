@@ -27,10 +27,8 @@ pub struct DockerNetwork {
     driver: NetworkDriver,
     #[serde(skip_serializing_if = "Option::is_none")]
     attachable: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    encrypted: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    ingress: Option<bool>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    driver_opts: BTreeMap<&'static str, &'static str>,
 }
 
 #[derive(Debug, Serialize)]
@@ -182,11 +180,15 @@ fn build_networks(athena_file: &AthenaFile) -> BTreeMap<String, DockerNetwork> {
 }
 
 fn docker_network(def: &NetworkDefinition) -> DockerNetwork {
+    // The overlay driver encrypts when the option is present, whatever its value
+    let encrypted = def.encrypted == Some(true);
     DockerNetwork {
         driver: def.driver.unwrap_or_default(),
         attachable: def.attachable,
-        encrypted: def.encrypted,
-        ingress: def.ingress,
+        driver_opts: encrypted
+            .then_some(("encrypted", "true"))
+            .into_iter()
+            .collect(),
     }
 }
 
@@ -197,7 +199,8 @@ fn build_volumes(volume_defs: &[VolumeDefinition]) -> BTreeMap<String, DockerVol
 }
 
 /// Checks shared by `build` and `validate`: unique names, known dependencies, no cycle,
-/// no host port bound twice, BUILD-ARGS declared by the service's Dockerfile (when given).
+/// no host port bound twice, BUILD-ARGS declared by the service's Dockerfile (when given),
+/// no network Compose cannot create.
 ///
 /// # Errors
 ///
@@ -206,12 +209,32 @@ pub fn validate(
     athena_file: &AthenaFile,
     dockerfiles: &BTreeMap<String, String>,
 ) -> AthenaResult<()> {
+    reject_ingress_networks(athena_file)?;
     let services = &athena_file.services.services;
     reject_duplicate_services(services)?;
     reject_unknown_dependencies(services)?;
     topological_sort_services(services)?;
     detect_port_conflicts(services)?;
     validate_dockerfile_build_args(services, dockerfiles)
+}
+
+/// Compose has no `ingress` key: Docker rejects the file. Swarm creates its own ingress network.
+fn reject_ingress_networks(athena_file: &AthenaFile) -> AthenaResult<()> {
+    let mut networks = athena_file.environment.iter().flat_map(|env| &env.networks);
+    let Some(network) = networks.find(|n| n.ingress == Some(true)) else {
+        return Ok(());
+    };
+    Err(AthenaError::ValidationError(
+        ValidationError::new(format!(
+            "Network '{}': INGRESS TRUE cannot be written to a Compose file",
+            network.name
+        ))
+        .with_suggestion(
+            "Remove INGRESS TRUE: Swarm already routes published ports through its own \
+             ingress network"
+                .to_string(),
+        ),
+    ))
 }
 
 fn reject_unknown_dependencies(services: &[Service]) -> AthenaResult<()> {

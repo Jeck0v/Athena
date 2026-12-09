@@ -32,7 +32,9 @@ Without `NETWORK-NAME`, every service joins a bridge network `<project>_network`
 | `VOLUME <name>` | `VOLUME db_data` |
 
 Network options: `DRIVER BRIDGE|OVERLAY|HOST|NONE` (default `BRIDGE`),
-`ATTACHABLE TRUE|FALSE`, `ENCRYPTED TRUE|FALSE`, `INGRESS TRUE|FALSE`.
+`ATTACHABLE TRUE|FALSE`, `ENCRYPTED TRUE|FALSE` (`driver_opts: {encrypted: "true"}`),
+`INGRESS FALSE`. `INGRESS TRUE` is an error: Compose cannot create an ingress network, and Swarm
+already routes published ports through its own.
 
 ## Service Directives
 

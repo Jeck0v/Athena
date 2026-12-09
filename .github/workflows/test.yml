@@ -58,6 +58,10 @@ jobs:
     - name: Install tree-sitter CLI
       run: npm install --global tree-sitter-cli@0.25.10
 
+    # Silences "no parser directories" on every parse: the grammar is given by the cwd
+    - name: Configure tree-sitter
+      run: tree-sitter init-config
+
     - name: Build
       run: cargo build --locked
 
