@@ -1,69 +1,69 @@
 # CLAUDE.md — Athena
 
-CLI Rust qui transforme un DSL façon COBOL (fichiers `.ath`) en `docker-compose.yml`.
-Un seul binaire, lancé à la main ou en CI. Aucun état, aucun réseau : on lit un fichier, on écrit un fichier.
+Rust CLI that turns a COBOL-style DSL (`.ath` files) into a `docker-compose.yml`.
+One binary, run by hand or in CI. No state, no network: it reads a file and writes a file.
 
-Décisions techniques : `docs/adr/` (voir Conventions). Le refacto de décembre 2026 et ses changements visibles : ADR 0002.
-Règles de style Rust : `.claude/rules/coding-style.md` (appliquées par `Cargo.toml` `[lints]` + `clippy.toml`).
+Technical decisions: `docs/adr/` (see Conventions). The December 2026 refactor and its visible changes: ADR 0002.
+Rust style rules: `.claude/rules/coding-style.md` (enforced by `Cargo.toml` `[lints]` + `clippy.toml`).
 
-## Commandes
+## Commands
 
 ```bash
 cargo build
-cargo test                                         # unitaires (src) + intégration (tests/)
-cargo test --test integration_tests structural     # sous-ensemble rapide
-cargo test --test integration_tests <nom_du_test>  # un seul test
-cargo clippy --all-targets -- -D warnings          # comme la CI (pedantic, fonctions ≤ 20 lignes)
+cargo test                                         # unit (src) + integration (tests/)
+cargo test --test integration_tests structural     # fast subset
+cargo test --test integration_tests <test_name>    # a single test
+cargo clippy --all-targets -- -D warnings          # as in CI (pedantic, functions ≤ 20 lines)
 cargo fmt --check
 cargo run -- build examples/simple-webapp.ath -o /tmp/out.yml
 cargo run -- validate examples/swarm-production.ath
 ```
 
-Dev sur Windows (Git Bash / PowerShell), CI sur Ubuntu + Windows (`test.yml`) + sécurité (`security.yml` : Trivy, TruffleHog).
-Actions tierces épinglées par SHA de commit avec la version en commentaire, jamais par tag (ADR 0003).
+Dev on Windows (Git Bash / PowerShell). CI on Ubuntu + Windows (`test.yml`), security (`security.yml`: Trivy, TruffleHog), release (`release.yml`: binaries on a `vX.Y.Z` tag, equal to the `Cargo.toml` version, ADR 0004).
+Third-party actions are pinned to a commit SHA with the version in a comment, never to a tag (ADR 0003).
 
-## Flux de données
+## Data flow
 
 ```
 .ath ──> parser/grammar.pest (pest) ──> parser/parser.rs ──> parser/ast.rs (AthenaFile)
-     ──> generator/compose.rs : validate (doublons, deps, cycles, ports, BUILD-ARGS) + tri topologique
-     ──> generator/defaults.rs : compose_service(Service) -> ComposeService (healthcheck, restart, labels, deploy)
-     ──> yaml_serde (importé sous le nom `serde_yaml`) ──> mise en forme texte + en-tête ──> fichier
+     ──> generator/compose.rs: validate (duplicates, deps, cycles, ports, BUILD-ARGS) + topological sort
+     ──> generator/defaults.rs: compose_service(Service) -> ComposeService (healthcheck, restart, labels, deploy)
+     ──> yaml_serde (imported as `serde_yaml`) ──> text formatting + header ──> file
 ```
 
-- `src/cli/` : clap (`args.rs`), dispatch (`commands.rs`), auto-détection du `.ath` dans le dossier courant (`utils.rs`). `build` et `validate` appellent la même `compose::validate`.
-- `src/athena/error.rs` : `AthenaError` (thiserror). Erreurs de parsing = `ParseError` avec ligne/colonne + suggestion. Erreurs de validation = `ValidationError` avec services concernés.
-- `src/athena/dockerfile.rs` : extrait les noms d'`ARG` d'un contenu de Dockerfile. La CLI lit le `Dockerfile` à côté du fichier de sortie (là où Compose résout `build.context: .`) et passe son contenu au générateur.
-- `src/main.rs` utilise la lib (`use athena::…`). Les tests d'intégration passent surtout par le binaire (`assert_cmd`) ; `swarm_features_test.rs` appelle la lib.
+- `src/cli/`: clap (`args.rs`), dispatch (`commands.rs`), auto-detection of the `.ath` in the current directory (`utils.rs`). `build` and `validate` call the same `compose::validate`.
+- `src/athena/error.rs`: `AthenaError` (thiserror). Parse errors = `ParseError` with line/column + suggestion. Validation errors = `ValidationError` with the services involved.
+- `src/athena/dockerfile.rs`: extracts `ARG` names from Dockerfile content. The CLI reads the `Dockerfile` next to the output file (where Compose resolves `build.context: .`) and passes its content to the generator.
+- `src/main.rs` uses the lib (`use athena::…`). Integration tests mostly go through the binary (`assert_cmd`); `swarm_features_test.rs` calls the lib.
 
-## Ajouter ou modifier une directive
+## Adding or changing a directive
 
-Toujours ces 5 endroits, dans cet ordre :
-1. `grammar.pest` : la règle (nommée, voir pièges).
-2. `ast.rs` : le champ.
-3. `parser.rs` : `parse_service_item` (ou section environment).
-4. `defaults.rs` : conversion vers la sortie Compose.
-5. `const DIRECTIVES` dans `cli/commands.rs` + `docs/DSL_REFERENCE.md` + un test dans `tests/integration/`.
+Always these 5 places, in this order:
+1. `grammar.pest`: the rule (named, see pitfalls).
+2. `ast.rs`: the field.
+3. `parser.rs`: `parse_service_item` (or the environment section).
+4. `defaults.rs`: conversion to the Compose output.
+5. `const DIRECTIVES` in `cli/commands.rs` + `docs/DSL_REFERENCE.md` + a test in `tests/integration/`.
 
-## Pièges connus
+## Known pitfalls
 
-- **pest** : un littéral (`"tcp" | "udp"`) ne crée PAS de paire interne. Pour lire une valeur avec `into_inner()`, elle doit être une règle nommée. Dans une erreur, pest liste la règle la plus interne qui a échoué (`restart_value`, `identifier`), jamais la directive : `RULE_HINTS` se clé là-dessus, et `test_every_hint_is_reachable` le vérifie.
-- **string_value non quotée** ne peut pas *être* un mot-clé en MAJUSCULES (`TO`, `END`…), mais peut en contenir un (`myrepo/TOOLS` passe). Dans le doute, quoter.
-- **Sortie déterministe** : ne jamais mettre de `HashMap` dans une struct sérialisée (ordre aléatoire à chaque exécution). Utiliser `BTreeMap` ou `IndexMap`. Pas de date dans la sortie.
-- **Tests** : passer par `tests/integration/common.rs` (`build_yaml`, `build_err`…), qui écrit dans un tempdir. Un test à la main passe toujours `-o <tempdir>/…` ou `.current_dir(tempdir)`.
-- Chemins affichés : Windows imprime `.\app.ath`, Unix `./app.ath`. Ne pas tester le préfixe.
-- `build` sans `-o` refuse d'écraser un `docker-compose.yml` qui ne commence pas par `# Generated by Athena`.
-- **Format YAML** : `improve_yaml_formatting` suppose l'indentation de `yaml_serde` (2 espaces, listes non indentées). Tout changement de dépendance ou de version : comparer octet par octet la sortie de `examples/*.ath` avant/après (ADR 0001).
-- **Clippy dans `tests/`** : la limite de 20 lignes s'applique aussi aux tests. Un `.ath` ou une liste attendue trop longue part en fixture ou en `const`. `tests/integration_tests.rs` autorise `expect` dans les helpers.
+- **pest**: a literal (`"tcp" | "udp"`) does NOT create an inner pair. To read a value with `into_inner()`, it must be a named rule. In an error, pest lists the innermost rule that failed (`restart_value`, `identifier`), never the directive: `RULE_HINTS` is keyed on that, and `test_every_hint_is_reachable` checks it.
+- **Unquoted string_value** cannot *be* an UPPERCASE keyword (`TO`, `END`…), but can contain one (`myrepo/TOOLS` passes). When in doubt, quote.
+- **Deterministic output**: never put a `HashMap` in a serialized struct (random order on each run). Use `BTreeMap` or `IndexMap`. No date in the output.
+- **Tests**: go through `tests/integration/common.rs` (`build_yaml`, `build_err`…), which writes to a tempdir. A hand-written test always passes `-o <tempdir>/…` or `.current_dir(tempdir)`.
+- Printed paths: Windows prints `.\app.ath`, Unix `./app.ath`. Do not test the prefix.
+- `build` without `-o` refuses to overwrite a `docker-compose.yml` that does not start with `# Generated by Athena`.
+- **YAML format**: `improve_yaml_formatting` assumes `yaml_serde` indentation (2 spaces, non-indented lists). Any dependency or version change: compare the output of `examples/*.ath` byte for byte before/after (ADR 0001).
+- **Clippy in `tests/`**: the 20-line limit applies to tests too. A long `.ath` or expected list goes to a fixture or a `const`. `tests/integration_tests.rs` allows `expect` in helpers.
 
 ## Conventions
 
-- Fonctions < 20 lignes de code, complexité cognitive ≤ 15, ≤ 4 paramètres (clippy les refuse). Découper par responsabilité, pas en morceaux arbitraires. Une chaîne de `match` texte → données devient une table `const`.
-- DRY : un enum se convertit via serde (`rename_all`), jamais par un `match` écrit à la main dans chaque sens. Helpers de test dans `tests/integration/common.rs`.
-- Le générateur (`src/athena/generator/`) ne touche pas au disque : la CLI lit les fichiers et lui passe le contenu.
-- Pas de `unwrap()`/`expect()`/`panic!`/indexation dans `src/` hors tests. Erreur utilisateur = `AthenaError` avec suggestion actionnable.
-- Messages d'erreur et texte CLI en anglais.
-- Un test d'intégration par comportement visible (sortie YAML ou message d'erreur), avec une fixture dans `tests/fixtures/` si le `.ath` dépasse ~10 lignes. Tout fichier de `examples/` doit construire (`test_every_example_builds`).
-- Garder le diff petit : pas de nouvelle dépendance pour quelques lignes.
-- Une décision technique notable (dépendance, architecture) = un ADR dans `docs/adr/`, **en anglais**, court, à partir de `0000-template.md` (numéro suivant).
-- `README.md` reste court (intérêt, exemple, installation, usage) ; le détail va dans `docs/`.
+- Functions < 20 lines of code, cognitive complexity ≤ 15, ≤ 4 parameters (clippy rejects them). Split by responsibility, not into arbitrary chunks. A chain of text → data `match` becomes a `const` table.
+- DRY: an enum converts through serde (`rename_all`), never through a hand-written `match` in each direction. Test helpers live in `tests/integration/common.rs`.
+- The generator (`src/athena/generator/`) never touches the disk: the CLI reads the files and passes their content.
+- No `unwrap()`/`expect()`/`panic!`/indexing in `src/` outside tests. User error = `AthenaError` with an actionable suggestion.
+- Everything in the repository is in English: docs, ADRs, code comments, error messages, CLI text.
+- One integration test per visible behavior (YAML output or error message), with a fixture in `tests/fixtures/` if the `.ath` exceeds ~10 lines. Every file in `examples/` must build (`test_every_example_builds`).
+- Keep the diff small: no new dependency for a few lines.
+- A notable technical decision (dependency, architecture) = an ADR in `docs/adr/`, short, from `0000-template.md` (next number).
+- `README.md` stays short (why, example, installation, usage); details go in `docs/`.
