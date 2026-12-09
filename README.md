@@ -74,6 +74,10 @@ sudo mv athena /usr/local/bin/
 
 From source, with [Rust](https://rustup.rs/) (stable): `cargo install --git https://github.com/Jeck0v/Athena`.
 
+**Editor support**: syntax highlighting for `.ath` files in [Zed](https://zed.dev) with
+[athena-zed-extension](https://github.com/Jeck0v/athena-zed-extension), built on the
+[tree-sitter-athena](https://github.com/Jeck0v/tree-sitter-athena) grammar.
+
 ## Usage
 
 ```bash
