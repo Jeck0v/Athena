@@ -167,6 +167,8 @@ END SERVICE"#,
 fn test_volume_mapping_generation() {
     let parsed = build_yaml(
         r#"DEPLOYMENT-ID VOLUME_TEST
+ENVIRONMENT SECTION
+VOLUME logs
 SERVICES SECTION
 
 SERVICE volume_service

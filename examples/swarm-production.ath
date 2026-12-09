@@ -7,6 +7,9 @@ VERSION-ID 3.0.0
 ENVIRONMENT SECTION
 // Production overlay network with security
 NETWORK-NAME production_overlay DRIVER OVERLAY ATTACHABLE TRUE ENCRYPTED TRUE
+VOLUME postgres_data
+VOLUME redis_data
+VOLUME rabbitmq_data
 
 SERVICES SECTION
 

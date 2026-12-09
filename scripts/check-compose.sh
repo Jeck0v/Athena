@@ -25,6 +25,17 @@ build() {
     echo "$dir/docker-compose.yml"
 }
 
+# Compose's own validation of $1 (built from $2). Its output, mostly warnings about host
+# variables the examples leave unset, is shown only on failure.
+compose_config() {
+    local log
+    log=$(docker compose -f "$1" config --quiet 2>&1) || {
+        echo "::error file=$2::$2: docker compose config rejects the generated file" >&2
+        echo "$log" >&2
+        return 1
+    }
+}
+
 # Validates every example and prints the Markdown table
 check_examples() {
     local total_ath=0 total_yml=0 compose ath yml
@@ -32,7 +43,7 @@ check_examples() {
     echo "|---|---:|---:|---:|"
     for file in examples/*.ath; do
         compose=$(build "$file")
-        if $docker; then docker compose -f "$compose" config --quiet; fi
+        if $docker; then compose_config "$compose" "$file"; fi
         ath=$(count "$file") yml=$(count "$compose")
         total_ath=$((total_ath + ath)) total_yml=$((total_yml + yml))
         echo "| $(basename "$file") | $ath | $yml | $((100 - 100 * ath / yml))% |"

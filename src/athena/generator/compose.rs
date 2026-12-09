@@ -200,7 +200,7 @@ fn build_volumes(volume_defs: &[VolumeDefinition]) -> BTreeMap<String, DockerVol
 
 /// Checks shared by `build` and `validate`: unique names, known dependencies, no cycle,
 /// no host port bound twice, BUILD-ARGS declared by the service's Dockerfile (when given),
-/// no network Compose cannot create.
+/// no network Compose cannot create, no named volume left undeclared.
 ///
 /// # Errors
 ///
@@ -210,12 +210,47 @@ pub fn validate(
     dockerfiles: &BTreeMap<String, String>,
 ) -> AthenaResult<()> {
     reject_ingress_networks(athena_file)?;
+    reject_undeclared_volumes(athena_file)?;
     let services = &athena_file.services.services;
     reject_duplicate_services(services)?;
     reject_unknown_dependencies(services)?;
     topological_sort_services(services)?;
     detect_port_conflicts(services)?;
     validate_dockerfile_build_args(services, dockerfiles)
+}
+
+/// A VOLUME-MAPPING source that is not a path is a named volume: Compose rejects the file
+/// unless it is declared with `VOLUME` in the ENVIRONMENT SECTION.
+fn reject_undeclared_volumes(athena_file: &AthenaFile) -> AthenaResult<()> {
+    let declared = athena_file.environment.iter().flat_map(|env| &env.volumes);
+    let declared: BTreeSet<&str> = declared.map(|v| v.name.as_str()).collect();
+    for service in &athena_file.services.services {
+        let mut sources = service.volumes.iter().map(|v| v.host_path.as_str());
+        if let Some(volume) = sources.find(|s| is_named_volume(s) && !declared.contains(s)) {
+            return Err(undeclared_volume_error(&service.name, volume));
+        }
+    }
+    Ok(())
+}
+
+/// Compose's rule: a source starting with `.`, `/`, `~` or a Windows drive is a host path.
+/// `$` too: an interpolated path cannot be checked.
+fn is_named_volume(source: &str) -> bool {
+    let is_drive = source.as_bytes().get(1) == Some(&b':');
+    !source.starts_with(['.', '/', '~', '\\', '$']) && !is_drive
+}
+
+fn undeclared_volume_error(service: &str, volume: &str) -> AthenaError {
+    AthenaError::ValidationError(
+        ValidationError::new(format!(
+            "Service '{service}' mounts the named volume '{volume}', which is not declared"
+        ))
+        .with_suggestion(format!(
+            "Add 'VOLUME {volume}' to the ENVIRONMENT SECTION, or write './{volume}' to mount \
+             a host directory"
+        ))
+        .with_services(vec![service.to_string()]),
+    )
 }
 
 /// Compose has no `ingress` key: Docker rejects the file. Swarm creates its own ingress network.
@@ -407,5 +442,16 @@ mod tests {
         assert_eq!(generate_port_suggestions(8080, 3), "8080, 8081, 8082");
         assert_eq!(generate_port_suggestions(3000, 2), "3000, 3001");
         assert_eq!(generate_port_suggestions(65535, 2), "65535");
+    }
+
+    #[test]
+    fn test_is_named_volume() {
+        assert!(is_named_volume("db_data"));
+        assert!(is_named_volume("my-vol.1"));
+        for path in [
+            "./data", "../x", "/srv", "~/x", "C:\\data", "D:/data", "${DIR}/x",
+        ] {
+            assert!(!is_named_volume(path), "{path} is a host path");
+        }
     }
 }

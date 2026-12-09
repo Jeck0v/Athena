@@ -1,4 +1,32 @@
-use crate::integration::common::{build_yaml, strings};
+use crate::integration::common::{build_err, build_yaml, strings};
+
+const VOLUMES: &str = "ENVIRONMENT SECTION
+VOLUME db_data
+SERVICES SECTION
+SERVICE db
+IMAGE-ID postgres:16
+VOLUME-MAPPING db_data TO /var/lib/postgresql/data
+VOLUME-MAPPING ./init TO /docker-entrypoint-initdb.d (ro)
+VOLUME-MAPPING /etc/localtime TO /etc/localtime (ro)
+END SERVICE";
+
+#[test]
+fn test_declared_named_volume_and_host_paths_build() {
+    let parsed = build_yaml(VOLUMES);
+
+    assert!(parsed["volumes"]["db_data"].is_mapping());
+    let volumes = strings(&parsed["services"]["db"]["volumes"]);
+    assert!(volumes.contains(&"db_data:/var/lib/postgresql/data"));
+}
+
+/// Compose refuses a named volume missing from the top-level `volumes:`
+#[test]
+fn test_undeclared_named_volume_is_rejected() {
+    let stderr = build_err(&VOLUMES.replace("VOLUME db_data\n", ""));
+
+    assert!(stderr.contains("Service 'db' mounts the named volume 'db_data'"));
+    assert!(stderr.contains("Add 'VOLUME db_data' to the ENVIRONMENT SECTION"));
+}
 
 #[test]
 fn test_service_configuration_structure() {
@@ -86,28 +114,4 @@ END SERVICE",
     assert!(ports
         .iter()
         .any(|p| p.contains("8443") && p.contains("443")));
-}
-
-#[test]
-fn test_volume_mappings() {
-    let parsed = build_yaml(
-        r#"DEPLOYMENT-ID VOLUME_TEST
-SERVICES SECTION
-
-SERVICE volume_service
-IMAGE-ID postgres:15
-VOLUME-MAPPING "./data" TO "/var/lib/postgresql/data"
-VOLUME-MAPPING "./config" TO "/etc/postgresql" (ro)
-VOLUME-MAPPING "logs" TO "/var/log" (rw)
-END SERVICE"#,
-    );
-
-    let volumes = strings(&parsed["services"]["volume_service"]["volumes"]);
-    assert!(volumes.len() >= 3, "Should have at least 3 volume mappings");
-    assert!(volumes
-        .iter()
-        .any(|v| v.contains("./data") && v.contains("/var/lib/postgresql/data")));
-    assert!(volumes
-        .iter()
-        .any(|v| v.contains("./config") && v.contains("/etc/postgresql")));
 }

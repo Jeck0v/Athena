@@ -40,6 +40,8 @@ database. The table of names and timings is in the [DSL Reference](DSL_REFERENCE
   "Did you mean" suggestions). No Dockerfile: no check.
 - `ENV-VARIABLE "value"` without `NAME=`.
 - `INGRESS TRUE` on a network: Compose cannot create an ingress network.
+- A `VOLUME-MAPPING` source that is not a path (`./`, `/`, `~`, a drive) is a named volume:
+  it must be declared with `VOLUME`.
 
 ## Guarantees
 

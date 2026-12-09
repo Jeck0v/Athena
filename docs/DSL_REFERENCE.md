@@ -47,7 +47,7 @@ already routes published ports through its own.
 | `ENV-VARIABLE` | `ENV-VARIABLE {{DATABASE_URL}}` | `DATABASE_URL=${DATABASE_URL}` (from the host) |
 | `ENV-VARIABLE` | `ENV-VARIABLE "LOG_LEVEL=debug"` | `LOG_LEVEL=debug`. `NAME=` is required |
 | `COMMAND` | `COMMAND "npm start"` | `command:` |
-| `VOLUME-MAPPING` | `VOLUME-MAPPING "./conf" TO "/etc/app" (ro)` | `./conf:/etc/app:ro`. Options `ro`, `rw`, `z`, `Z` |
+| `VOLUME-MAPPING` | `VOLUME-MAPPING "./conf" TO "/etc/app" (ro)` | `./conf:/etc/app:ro`. Options `ro`, `rw`, `z`, `Z`. A source that is not a path (`db_data`) is a named volume: declare it with `VOLUME` |
 | `DEPENDS-ON` | `DEPENDS-ON database` | `depends_on:` (one directive per dependency). Waits for `service_healthy` when the dependency has a healthcheck |
 | `HEALTH-CHECK` | `HEALTH-CHECK "curl -f http://localhost/health"` | `healthcheck:` with `CMD-SHELL` |
 | `RESTART-POLICY` | `RESTART-POLICY on-failure` | `always`, `unless-stopped`, `on-failure`, `no` |
