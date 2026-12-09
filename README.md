@@ -64,15 +64,15 @@ The same `.ath` always produces the same bytes.
 
 ## Installation
 
-Requires [Rust](https://rustup.rs/) (stable).
+Download the binary for your system from the [latest release](https://github.com/Jeck0v/Athena/releases/latest)
+(Linux, macOS Intel and Apple Silicon, Windows) and put it on your `PATH`. On Linux:
 
 ```bash
-git clone https://github.com/Jeck0v/Athena
-cd Athena
-cargo install --path .
+curl -L https://github.com/Jeck0v/Athena/releases/latest/download/athena-x86_64-unknown-linux-musl.tar.gz | tar xz
+sudo mv athena /usr/local/bin/
 ```
 
-Windows: same commands in PowerShell, or `.\build.ps1 install` (see [README-Windows.md](README-Windows.md)).
+From source, with [Rust](https://rustup.rs/) (stable): `cargo install --git https://github.com/Jeck0v/Athena`.
 
 ## Usage
 
@@ -91,7 +91,7 @@ It refuses to overwrite a `docker-compose.yml` it did not generate.
 - [DSL Reference](docs/DSL_REFERENCE.md): every directive, Docker Swarm included
 - [Features](docs/FEATURES.md): what Athena adds and checks
 - [Examples](examples/): ready-to-build `.ath` files
-- [Error Handling](docs/ERROR_HANDLING.md) · [Installation](docs/INSTALLATION.md) · [Development](docs/DEVELOPMENT.md)
+- [Error Handling](docs/ERROR_HANDLING.md) · [Development](docs/DEVELOPMENT.md)
 - [Architecture](docs/ARCHITECTURE.md) · [Testing](docs/TESTING.md) · [Decisions (ADR)](docs/adr/)
 
 ## License

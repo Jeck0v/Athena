@@ -250,5 +250,8 @@ fn test_cli_version() {
         .arg("--version")
         .assert()
         .success()
-        .stdout(predicate::str::contains("athena 0.1.0"));
+        .stdout(predicate::str::contains(concat!(
+            "athena ",
+            env!("CARGO_PKG_VERSION")
+        )));
 }

@@ -1,0 +1,76 @@
+name: Release
+
+# Push a tag vX.Y.Z (equal to the version in Cargo.toml) to publish the binaries
+on:
+  push:
+    tags: [ 'v*' ]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        # musl: a static binary, runs on any Linux distribution whatever its glibc
+        - { os: ubuntu-latest, target: x86_64-unknown-linux-musl }
+        - { os: macos-latest, target: aarch64-apple-darwin }
+        - { os: macos-latest, target: x86_64-apple-darwin }
+        # crt-static: no dependency on the Visual C++ runtime DLL
+        - { os: windows-latest, target: x86_64-pc-windows-msvc, rustflags: '-C target-feature=+crt-static' }
+    runs-on: ${{ matrix.os }}
+
+    steps:
+    - uses: actions/checkout@v4
+
+    # athena --version and the generated header print the Cargo.toml version: it must match the tag
+    - name: Tag matches Cargo.toml version
+      shell: bash
+      run: test "${GITHUB_REF_NAME#v}" = "$(cargo pkgid | sed 's/.*[#@]//')"
+
+    # rustup is preinstalled on GitHub runners: no third-party toolchain action needed
+    - run: rustup target add ${{ matrix.target }}
+
+    - name: Build
+      run: cargo build --release --locked --target ${{ matrix.target }}
+      env:
+        RUSTFLAGS: ${{ matrix.rustflags }}
+
+    # No version in the file name, so .../releases/latest/download/<name> always works
+    - name: Package
+      shell: bash
+      run: |
+        cd target/${{ matrix.target }}/release
+        if [ "$RUNNER_OS" = Windows ]; then
+          7z a "$GITHUB_WORKSPACE/athena-${{ matrix.target }}.zip" athena.exe
+        else
+          tar czf "$GITHUB_WORKSPACE/athena-${{ matrix.target }}.tar.gz" athena
+        fi
+
+    - uses: actions/upload-artifact@v4
+      with:
+        name: ${{ matrix.target }}
+        path: athena-${{ matrix.target }}.*
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    # Only this job can write: it creates the GitHub release
+    permissions:
+      contents: write
+
+    steps:
+    - uses: actions/download-artifact@v4
+      with:
+        path: dist
+        merge-multiple: true
+
+    - name: Checksums
+      run: cd dist && sha256sum * > SHA256SUMS
+
+    - name: Publish
+      run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes dist/*
+      env:
+        GH_TOKEN: ${{ github.token }}
