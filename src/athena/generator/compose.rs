@@ -54,23 +54,44 @@ pub fn generate_docker_compose(
     let network_name = athena_file.get_network_name();
 
     let environment = athena_file.environment.as_ref();
-    let mut compose = DockerCompose {
+    let compose = DockerCompose {
         name: project_name.to_lowercase().replace('_', "-"),
-        services: IndexMap::new(),
+        services: compose_services(athena_file, &network_name, &project_name)?,
         networks: build_networks(athena_file),
         volumes: environment.map_or_else(BTreeMap::new, |env| build_volumes(&env.volumes)),
     };
 
-    // Dependencies first, so the file reads top-down
-    for service in topological_sort_services(&athena_file.services.services)? {
-        let compose_service = defaults::compose_service(service, &network_name, &project_name);
-        compose
-            .services
-            .insert(service.name.clone(), compose_service);
-    }
-
     let yaml = serde_yaml::to_string(&compose).map_err(AthenaError::YamlError)?;
     Ok(add_header(&improve_yaml_formatting(&yaml), athena_file))
+}
+
+/// Dependencies first: the file reads top-down, and each service already knows
+/// which of its dependencies have a healthcheck to wait for.
+fn compose_services(
+    athena_file: &AthenaFile,
+    network_name: &str,
+    project_name: &str,
+) -> AthenaResult<IndexMap<String, ComposeService>> {
+    let swarm = is_swarm(athena_file);
+    let mut healthy = BTreeSet::new();
+    let mut services = IndexMap::new();
+    for service in topological_sort_services(&athena_file.services.services)? {
+        let compose = defaults::compose_service(service, network_name, project_name, &healthy);
+        // docker stack deploy rejects depends_on conditions: Swarm keeps the plain list
+        if compose.healthcheck.is_some() && !swarm {
+            healthy.insert(service.name.as_str());
+        }
+        services.insert(service.name.clone(), compose);
+    }
+    Ok(services)
+}
+
+/// A file for `docker stack deploy`: Swarm directives or an overlay network.
+fn is_swarm(athena_file: &AthenaFile) -> bool {
+    let mut networks = athena_file.environment.iter().flat_map(|env| &env.networks);
+    let mut services = athena_file.services.services.iter();
+    services.any(|s| s.swarm_config.is_some())
+        || networks.any(|n| matches!(n.driver, Some(NetworkDriver::Overlay)))
 }
 
 type ServicesByName<'a> = BTreeMap<&'a str, &'a Service>;

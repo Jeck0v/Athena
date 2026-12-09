@@ -55,7 +55,8 @@ services:
     environment:
     - DATABASE_URL=${DATABASE_URL}
     depends_on:
-    - database
+      database:
+        condition: service_healthy   # waits for pg_isready
     restart: unless-stopped
 ```
 

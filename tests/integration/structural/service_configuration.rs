@@ -15,7 +15,7 @@ fn test_service_configuration_structure() {
 
     let app = &services["app"];
     assert_eq!(app["image"], "python:3.11-slim");
-    assert!(app["depends_on"].is_sequence());
+    assert!(app["depends_on"].is_mapping(), "database has a healthcheck");
     assert!(app["command"].is_string());
 
     let database = &services["database"];

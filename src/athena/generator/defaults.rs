@@ -3,8 +3,9 @@ use crate::athena::parser::ast::{
     EnvironmentVariable, FailureAction, PortMapping, Protocol, ResourceLimits, RestartPolicy,
     Service, SwarmConfig, UpdateConfig, VolumeMapping,
 };
+use indexmap::IndexMap;
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Restart policy and healthcheck timing of a service type.
 #[derive(Debug, Clone)]
@@ -32,7 +33,7 @@ pub struct ComposeService {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub volumes: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub depends_on: Option<Vec<String>>,
+    pub depends_on: Option<DependsOn>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub healthcheck: Option<HealthCheck>,
     pub restart: RestartPolicy,
@@ -40,6 +41,26 @@ pub struct ComposeService {
     pub deploy: Option<Deploy>,
     pub networks: Vec<String>,
     pub labels: BTreeMap<String, String>,
+}
+
+/// `depends_on`: a list only orders startup; the map form also waits for healthchecks.
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum DependsOn {
+    Names(Vec<String>),
+    Conditions(IndexMap<String, DependencyCondition>),
+}
+
+#[derive(Debug, Serialize)]
+pub struct DependencyCondition {
+    pub condition: Condition,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Condition {
+    ServiceStarted,
+    ServiceHealthy,
 }
 
 #[derive(Debug, Serialize)]
@@ -203,11 +224,13 @@ fn detect_service_type(service: &Service) -> ServiceType {
 }
 
 /// The Compose service for `service`, with the defaults of its image type.
+/// `healthy`: services with a healthcheck; a dependency among them gets `service_healthy`.
 #[must_use]
 pub fn compose_service(
     service: &Service,
     network_name: &str,
     project_name: &str,
+    healthy: &BTreeSet<&str>,
 ) -> ComposeService {
     let service_type = detect_service_type(service);
     let defaults = service_type.defaults();
@@ -223,7 +246,7 @@ pub fn compose_service(
         environment: convert_environment(&service.environment),
         command: service.command.clone(),
         volumes: convert_volumes(&service.volumes),
-        depends_on: (!service.depends_on.is_empty()).then(|| service.depends_on.clone()),
+        depends_on: convert_depends_on(&service.depends_on, healthy),
         healthcheck: convert_healthcheck(service, &defaults),
         restart: service.restart.unwrap_or(defaults.restart_policy),
         deploy: convert_deploy(service.resources.as_ref(), service.swarm_config.as_ref()),
@@ -243,6 +266,27 @@ fn build_config(service: &Service) -> Option<BuildConfig> {
     } else {
         None
     }
+}
+
+/// The map form as soon as one dependency is healthy: Compose cannot mix both forms.
+fn convert_depends_on(dependencies: &[String], healthy: &BTreeSet<&str>) -> Option<DependsOn> {
+    if dependencies.is_empty() {
+        return None;
+    }
+    if !dependencies.iter().any(|d| healthy.contains(d.as_str())) {
+        return Some(DependsOn::Names(dependencies.to_vec()));
+    }
+    let condition = |name: &String| {
+        let condition = if healthy.contains(name.as_str()) {
+            Condition::ServiceHealthy
+        } else {
+            Condition::ServiceStarted
+        };
+        (name.clone(), DependencyCondition { condition })
+    };
+    Some(DependsOn::Conditions(
+        dependencies.iter().map(condition).collect(),
+    ))
 }
 
 fn convert_ports(ports: &[PortMapping]) -> Option<Vec<String>> {
@@ -411,7 +455,7 @@ mod tests {
             protocol: Protocol::Tcp,
         });
 
-        let compose = compose_service(&service, "test_network", "test_project");
+        let compose = compose_service(&service, "test_network", "test_project", &BTreeSet::new());
 
         assert_eq!(compose.image, Some("python:3.11-slim".to_string()));
         assert_eq!(compose.restart, RestartPolicy::UnlessStopped);
@@ -439,7 +483,7 @@ mod tests {
     #[test]
     fn test_auto_healthcheck_only_for_known_databases() {
         for (image, expected) in HEALTHCHECK_CASES {
-            let compose = compose_service(&with_image(image), "net", "proj");
+            let compose = compose_service(&with_image(image), "net", "proj", &BTreeSet::new());
             let cmd = compose
                 .healthcheck
                 .map_or_else(String::new, |h| h.test.join(" "));
@@ -456,7 +500,7 @@ mod tests {
         build_args.insert("BUILD_ENV".to_string(), "production".to_string());
         service.build_args = Some(build_args.clone());
 
-        let compose = compose_service(&service, "test_network", "test_project");
+        let compose = compose_service(&service, "test_network", "test_project", &BTreeSet::new());
 
         // Should use build instead of image when build_args are provided
         assert!(compose.image.is_none());
@@ -477,7 +521,7 @@ mod tests {
         build_args.insert("NODE_ENV".to_string(), "development".to_string());
         service.build_args = Some(build_args.clone());
 
-        let compose = compose_service(&service, "test_network", "test_project");
+        let compose = compose_service(&service, "test_network", "test_project", &BTreeSet::new());
 
         // Build args should take precedence over image
         assert!(compose.image.is_none());

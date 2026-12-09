@@ -14,6 +14,8 @@ generated file. Syntax: [DSL Reference](DSL_REFERENCE.md). Errors: [Error Handli
   resolved by Compose next to the generated file.
 - **Network**: every service joins the first `NETWORK-NAME`, or a `<project>_network` bridge.
 - **Dependency order**: services are written dependencies first (topological sort), peers by name.
+  `DEPENDS-ON` a service with a healthcheck waits until it is healthy (`condition: service_healthy`,
+  the others `service_started`). Swarm files keep the plain list: `docker stack deploy` rejects conditions.
 - **Labels**: `athena.project`, `athena.service`, `athena.type` on every service, e.g.
   `docker ps --filter "label=athena.type=database"`.
 - **Swarm**: `REPLICAS`, `UPDATE-CONFIG` and `SWARM-LABELS` go to `deploy:`, with a
