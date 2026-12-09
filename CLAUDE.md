@@ -38,12 +38,13 @@ Third-party actions are pinned to a commit SHA with the version in a comment, ne
 
 ## Adding or changing a directive
 
-Always these 5 places, in this order:
+Always these 6 places, in this order:
 1. `grammar.pest`: the rule (named, see pitfalls).
 2. `ast.rs`: the field.
 3. `parser.rs`: `parse_service_item` (or the environment section).
 4. `defaults.rs`: conversion to the Compose output.
 5. `const DIRECTIVES` in `cli/commands.rs` + `docs/DSL_REFERENCE.md` + a test in `tests/integration/`.
+6. Editor grammar: use the new keyword in `tests/fixtures/full_syntax.ath`, then add it to `grammar.js` and `queries/highlights.scm` in tree-sitter-athena (pushed first) and bump `rev` in athena-zed-extension. CI job `grammar-sync` fails until then (ADR 0005); locally: `bash scripts/check-grammar-sync.sh ../tree-sitter-athena` (needs `tree-sitter` CLI).
 
 ## Known pitfalls
 

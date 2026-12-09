@@ -87,6 +87,13 @@ END SERVICE",
     assert!(error.contains("Error:"));
 }
 
+/// An unclosed quote used to become part of the value (`image: '"nginx'`).
+#[test]
+fn test_unclosed_quote_is_parse_error() {
+    let error = build_err("SERVICES SECTION\nSERVICE web\nIMAGE-ID \"nginx\nEND SERVICE");
+    assert!(error.contains("Missing value"), "{error}");
+}
+
 #[test]
 fn test_missing_image_handling() {
     let parsed = build_yaml(
@@ -193,28 +200,6 @@ END SERVICE"#,
     assert!(error.contains("line 6, column 1: expected"), "{error}");
     assert!(error.contains("athena info --directives"), "{error}");
 }
-
-// Commented out: the parser currently allows duplicate service names.
-// Uncomment when strict validation for duplicate service names is implemented.
-// #[test]
-// fn test_duplicate_service_names_error() {
-//     let error = build_err(
-//         r#"DEPLOYMENT-ID DUPLICATE_SERVICE_TEST
-// SERVICES SECTION
-//
-// SERVICE duplicate_name
-// IMAGE-ID alpine:latest
-// COMMAND "echo 'first service'"
-// END SERVICE
-//
-// SERVICE duplicate_name
-// IMAGE-ID nginx:alpine
-// COMMAND "echo 'second service'"
-// END SERVICE"#,
-//     );
-//
-//     assert!(error.contains("Error:"));
-// }
 
 #[test]
 fn test_invalid_dependency_reference_error() {

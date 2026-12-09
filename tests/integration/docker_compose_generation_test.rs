@@ -353,3 +353,12 @@ fn test_every_example_builds() {
             .success();
     }
 }
+
+/// Uses every keyword once; tree-sitter-athena CI parses it too (`grammar-sync` job).
+#[test]
+fn test_full_syntax_fixture_builds() {
+    let parsed = build_yaml(include_str!("../fixtures/full_syntax.ath"));
+    let dns = &parsed["services"]["dns"];
+    assert_eq!(strings(&dns["ports"]), ["53:53/udp", "53:53"]);
+    assert_eq!(parsed["networks"]["isolated"]["driver"], "none");
+}

@@ -85,9 +85,10 @@ failure_action = { "CONTINUE" | "PAUSE" | "ROLLBACK" }
 identifier = @{ (ASCII_ALPHA | "_") ~ (ASCII_ALPHANUMERIC | "_" | "-")* }
 // An unquoted value runs to the next whitespace. It may contain a keyword (`myrepo/TOOLS`),
 // but cannot be one: a missing value must not swallow the next `TO` or `END`.
+// Nor can it start with a quote: an unclosed `"nginx` is an error, not the value `"nginx`.
 string_value = @{
     ("\"" ~ (!("\"") ~ ANY)* ~ "\"") |
-    (!(value_keyword ~ (WHITESPACE | EOI)) ~ (!WHITESPACE ~ ANY)+)
+    (!"\"" ~ !(value_keyword ~ (WHITESPACE | EOI)) ~ (!WHITESPACE ~ ANY)+)
 }
 value_keyword = _{ "END" | "SERVICE" | "TO" | "CPU" | "MEMORY" | "PARALLELISM" | "DELAY" | "FAILURE-ACTION" | "MONITOR" | "MAX-FAILURE-RATIO" | "DRIVER" | "ATTACHABLE" | "ENCRYPTED" | "INGRESS" }
 template_var = @{ "{{" ~ identifier ~ "}}" }

@@ -38,3 +38,28 @@ jobs:
 
     - name: Run tests
       run: cargo test --locked
+
+  # The editor grammar (tree-sitter-athena) mirrors grammar.pest by hand (ADR 0005)
+  grammar-sync:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+
+    - uses: actions/checkout@v4
+      with:
+        repository: Jeck0v/tree-sitter-athena
+        path: tree-sitter-athena
+
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@stable
+
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+    - name: Install tree-sitter CLI
+      run: npm install --global tree-sitter-cli@0.25.10
+
+    - name: Build
+      run: cargo build --locked
+
+    - name: Every file Athena parses also parses in tree-sitter-athena
+      run: bash scripts/check-grammar-sync.sh tree-sitter-athena
