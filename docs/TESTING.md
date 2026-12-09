@@ -12,6 +12,9 @@ cargo fmt --check
 ```
 
 CI (`.github/workflows/test.yml`) runs `fmt --check`, `clippy` and `cargo test` on Ubuntu and Windows.
+Its `compose` job runs `scripts/check-compose.sh`: every example through `docker compose config`,
+and `tests/fixtures/compose_smoke.ath` started for real ([ADR 0006](adr/0006-run-generated-files-in-docker-in-ci.md)).
+The job summary shows the lines each `.ath` saves over its Compose file.
 `.github/workflows/security.yml` runs Trivy (CVEs in `Cargo.lock`) and TruffleHog (leaked secrets),
 also every Monday ([ADR 0003](adr/0003-security-ci-trivy-trufflehog.md)).
 
@@ -25,7 +28,7 @@ tests/integration/
   cli_commands_test.rs     commands, flags, auto-detection, overwrite protection
   docker_compose_generation_test.rs  YAML output, every examples/*.ath builds
   error_handling_test.rs, enhanced_error_handling_test.rs  error messages
-  build_args_cli_tests.rs  BUILD-ARGS against a Dockerfile
+  build_args_cli_tests.rs  BUILD-ARGS and BUILD-CONTEXT against Dockerfiles
   swarm_features_test.rs   Swarm directives (calls the library, not the binary)
   structural/              one file per topic: structure, services, networking,
                            policies, formatting, comments, complex scenarios

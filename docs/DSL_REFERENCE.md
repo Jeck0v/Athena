@@ -40,6 +40,7 @@ Network options: `DRIVER BRIDGE|OVERLAY|HOST|NONE` (default `BRIDGE`),
 |---|---|---|
 | `IMAGE-ID` | `IMAGE-ID postgres:15` | `image:`. Without it: `build: .` from `./Dockerfile` |
 | `BUILD-ARGS` | `BUILD-ARGS NODE_ENV="production" PORT="3000"` | `build.args` (the image, if any, is ignored) |
+| `BUILD-CONTEXT` | `BUILD-CONTEXT ./api` | `build.context: ./api`: builds `./api/Dockerfile`, relative to the generated file (the image, if any, is ignored) |
 | `PORT-MAPPING` | `PORT-MAPPING 53 TO 53 (udp)` | `53:53/udp`. Protocol optional, `tcp` by default |
 | `ENV-VARIABLE` | `ENV-VARIABLE {{DATABASE_URL}}` | `DATABASE_URL=${DATABASE_URL}` (from the host) |
 | `ENV-VARIABLE` | `ENV-VARIABLE "LOG_LEVEL=debug"` | `LOG_LEVEL=debug`. `NAME=` is required |
@@ -51,7 +52,8 @@ Network options: `DRIVER BRIDGE|OVERLAY|HOST|NONE` (default `BRIDGE`),
 | `RESOURCE-LIMITS` | `RESOURCE-LIMITS CPU "0.5" MEMORY "512M"` | `deploy.resources.limits` |
 
 Values: quote them when they contain spaces, or when they would be a keyword (`TO`, `END`...).
-`BUILD-ARGS` names must be declared by an `ARG` in the `Dockerfile` next to the generated file;
+`BUILD-ARGS` names must be declared by an `ARG` in the service's `Dockerfile` (next to the generated
+file, or in its `BUILD-CONTEXT` directory);
 no Dockerfile there means no check.
 
 ## Docker Swarm Directives

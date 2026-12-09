@@ -1,10 +1,11 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::athena::dockerfile;
 use crate::athena::generator::compose;
-use crate::athena::parser::ast::AthenaFile;
+use crate::athena::parser::ast::{AthenaFile, Service};
 use crate::athena::{generate_docker_compose, parse_athena_file, AthenaError, AthenaResult};
 use crate::cli::args::Commands;
 use crate::cli::utils::auto_detect_ath_file;
@@ -52,8 +53,8 @@ fn execute_build(
         None if check => PathBuf::from(DEFAULT_OUTPUT),
         None => default_output()?,
     };
-    let dockerfile = read_dockerfile(&output_path, &athena_file)?;
-    let compose_yaml = generate_docker_compose(&athena_file, dockerfile.as_deref())?;
+    let dockerfiles = read_dockerfiles(&output_path, &athena_file)?;
+    let compose_yaml = generate_docker_compose(&athena_file, &dockerfiles)?;
     if check {
         return check_up_to_date(&output_path, &compose_yaml);
     }
@@ -89,8 +90,8 @@ fn check_up_to_date(path: &Path, compose_yaml: &str) -> AthenaResult<()> {
 /// Runs every check `build` runs, without writing anything.
 fn execute_validate(input: Option<PathBuf>, verbose: bool) -> AthenaResult<()> {
     let athena_file = load_ath(input, verbose)?;
-    let dockerfile = read_dockerfile(Path::new(DEFAULT_OUTPUT), &athena_file)?;
-    compose::validate(&athena_file, dockerfile.as_deref())?;
+    let dockerfiles = read_dockerfiles(Path::new(DEFAULT_OUTPUT), &athena_file)?;
+    compose::validate(&athena_file, &dockerfiles)?;
     println!("Athena file is valid");
     Ok(())
 }
@@ -134,19 +135,28 @@ fn default_output() -> AthenaResult<PathBuf> {
     }
 }
 
-/// The Dockerfile Compose will build: `build.context: .` is relative to the compose file.
-/// Read only when BUILD-ARGS need checking; a missing Dockerfile skips the check.
-fn read_dockerfile(output: &Path, athena_file: &AthenaFile) -> AthenaResult<Option<String>> {
-    if athena_file
-        .services
-        .services
-        .iter()
-        .all(|s| s.build_args.is_none())
-    {
-        return Ok(None);
+/// The Dockerfiles Compose will build, by build directory: `build.context` is relative to
+/// the compose file. Read only for services with BUILD-ARGS; a missing one skips the check.
+fn read_dockerfiles(
+    output: &Path,
+    athena_file: &AthenaFile,
+) -> AthenaResult<BTreeMap<String, String>> {
+    let compose_dir = output.parent().unwrap_or(Path::new(""));
+    let services = athena_file.services.services.iter();
+    let with_args = services.filter(|s| s.build_args.is_some());
+    let dirs: BTreeSet<&str> = with_args.map(Service::build_dir).collect();
+    let mut dockerfiles = BTreeMap::new();
+    for dir in dirs {
+        let path = compose_dir.join(dir).join(dockerfile::DOCKERFILE);
+        if let Some(content) = read_dockerfile(&path)? {
+            dockerfiles.insert(dir.to_string(), content);
+        }
     }
-    let path = output.with_file_name(dockerfile::DOCKERFILE);
-    match fs::read_to_string(&path) {
+    Ok(dockerfiles)
+}
+
+fn read_dockerfile(path: &Path) -> AthenaResult<Option<String>> {
+    match fs::read_to_string(path) {
         Ok(content) => Ok(Some(content)),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(AthenaError::config_error(format!(
@@ -221,6 +231,7 @@ SERVICE DIRECTIVES
   SERVICE <name> ... END SERVICE - Service definition block
   IMAGE-ID <image:tag>            - Docker image (none: built from ./Dockerfile)
   BUILD-ARGS KEY=\"value\" ...      - Build from ./Dockerfile with these ARGs
+  BUILD-CONTEXT <dir>             - Build from <dir>/Dockerfile instead of ./Dockerfile
   PORT-MAPPING <host> TO <container> [(tcp|udp)] - Port mapping
   ENV-VARIABLE {{VAR_NAME}}       - Variable taken from the host environment
   ENV-VARIABLE \"NAME=value\"       - Literal variable

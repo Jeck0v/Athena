@@ -79,7 +79,7 @@ dependencies = [
 
 [[package]]
 name = "athena"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "assert_cmd",
  "clap",

@@ -1,6 +1,6 @@
 [package]
 name = "athena"
-version = "2.1.0"
+version = "2.2.0"
 edition = "2021"
 authors = ["Athena Team"]
 description = "Generates docker-compose.yml from a short, readable DSL, with defaults and validation"

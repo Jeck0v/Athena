@@ -64,6 +64,8 @@ pub struct Service {
     pub restart: Option<RestartPolicy>,
     pub resources: Option<ResourceLimits>,
     pub build_args: Option<BTreeMap<String, String>>,
+    /// `BUILD-CONTEXT`: directory holding the Dockerfile, relative to the compose file.
+    pub build_context: Option<String>,
     pub swarm_config: Option<SwarmConfig>,
 }
 
@@ -182,8 +184,21 @@ impl Service {
             restart: None,
             resources: None,
             build_args: None,
+            build_context: None,
             swarm_config: None,
         }
+    }
+
+    /// Built from a Dockerfile rather than pulled: no image, or a build directive.
+    #[must_use]
+    pub fn is_built(&self) -> bool {
+        self.image.is_none() || self.build_args.is_some() || self.build_context.is_some()
+    }
+
+    /// Directory holding the Dockerfile, relative to the compose file.
+    #[must_use]
+    pub fn build_dir(&self) -> &str {
+        self.build_context.as_deref().unwrap_or(".")
     }
 }
 

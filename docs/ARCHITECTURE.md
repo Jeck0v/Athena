@@ -34,8 +34,8 @@ Tests: see [Testing](TESTING.md). Decisions and their reasons: [ADRs](adr/).
 
 ## Design rules
 
-- **The generator never touches the disk.** The CLI reads the `.ath` file and the `Dockerfile` next
-  to the output (where Compose resolves `build.context: .`) and passes their content.
+- **The generator never touches the disk.** The CLI reads the `.ath` file and each `Dockerfile`
+  Compose will build (`build.context`, relative to the output) and passes their content.
 - **One validation.** `build` and `validate` call the same `compose::validate`.
 - **Deterministic output.** Serialized maps are `BTreeMap` or `IndexMap`, never `HashMap`; no dates.
 - **Tables, not `match` chains.** Image types and probes (`KNOWN_IMAGES`), parse error hints

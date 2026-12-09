@@ -10,7 +10,8 @@ generated file. Syntax: [DSL Reference](DSL_REFERENCE.md). Errors: [Error Handli
 - **Healthchecks** only where they work: `pg_isready`, `mysqladmin ping`, `mariadb-admin ping`,
   `redis-cli ping`, `mongosh`, for the official images of those names. Other services get one only
   from `HEALTH-CHECK` (slim web images often lack `curl`, and `/` may return 404).
-- **Build fallback**: no `IMAGE-ID`, or any `BUILD-ARGS`, means `build: { context: ., dockerfile: Dockerfile }`,
+- **Build fallback**: no `IMAGE-ID`, or any `BUILD-ARGS` or `BUILD-CONTEXT`, means
+  `build: { context: ., dockerfile: Dockerfile }` (`context: <dir>` with `BUILD-CONTEXT <dir>`),
   resolved by Compose next to the generated file.
 - **Network**: every service joins the first `NETWORK-NAME`, or a `<project>_network` bridge.
 - **Dependency order**: services are written dependencies first (topological sort), peers by name.
@@ -34,7 +35,8 @@ database. The table of names and timings is in the [DSL Reference](DSL_REFERENCE
 - `DEPENDS-ON` pointing to an unknown service.
 - Circular dependencies (the error names a service on the cycle).
 - A host port used twice with the same protocol.
-- `BUILD-ARGS` not declared by an `ARG` in the `Dockerfile` next to the output (with
+- `BUILD-ARGS` not declared by an `ARG` in the service's `Dockerfile` (`<BUILD-CONTEXT>/Dockerfile`, next
+  to the output by default; with
   "Did you mean" suggestions). No Dockerfile: no check.
 - `ENV-VARIABLE "value"` without `NAME=`.
 

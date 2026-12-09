@@ -240,3 +240,47 @@ fn test_build_args_intelligent_similarity_suggestions() {
         );
     }
 }
+
+const TWO_CONTEXTS: &str = "SERVICES SECTION
+SERVICE api
+IMAGE-ID myorg/api:1
+BUILD-CONTEXT ./api
+BUILD-ARGS PORT=\"3000\"
+END SERVICE
+SERVICE web
+END SERVICE";
+
+#[test]
+fn test_build_context_sets_the_build_directory() {
+    let parsed = build_yaml(TWO_CONTEXTS);
+
+    let api = &parsed["services"]["api"];
+    assert_eq!(api["build"]["context"], "./api");
+    assert_eq!(api["build"]["dockerfile"], "Dockerfile");
+    assert!(
+        api.get("image").is_none(),
+        "a build directive replaces IMAGE-ID"
+    );
+    assert_eq!(parsed["services"]["web"]["build"]["context"], ".");
+}
+
+#[test]
+fn test_build_args_checked_against_the_build_context_dockerfile() {
+    let temp_dir = TempDir::new().expect("Failed to create temp directory");
+    fs::create_dir(temp_dir.path().join("api")).expect("Failed to create api/");
+    write_file(&temp_dir, "api/Dockerfile", "FROM node:20\nARG NODE_ENV\n");
+
+    // The root Dockerfile declares PORT: only api/Dockerfile must count
+    let output = build_with_dockerfile(&temp_dir, "FROM node:20\nARG PORT\n", TWO_CONTEXTS);
+
+    assert!(
+        !output.status.success(),
+        "PORT is not declared in api/Dockerfile"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("BUILD-ARG 'PORT' not found"), "{stderr}");
+    assert!(
+        stderr.contains("Available ARGs in Dockerfile: NODE_ENV"),
+        "{stderr}"
+    );
+}

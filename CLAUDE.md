@@ -17,9 +17,10 @@ cargo clippy --all-targets -- -D warnings          # as in CI (pedantic, functio
 cargo fmt --check
 cargo run -- build examples/simple-webapp.ath -o /tmp/out.yml
 cargo run -- validate examples/swarm-production.ath
+bash scripts/check-compose.sh                      # after cargo build: examples in Docker (needs Docker)
 ```
 
-Dev on Windows (Git Bash / PowerShell). CI on Ubuntu + Windows (`test.yml`), security (`security.yml`: Trivy, TruffleHog), release (`release.yml`: binaries on a `vX.Y.Z` tag, equal to the `Cargo.toml` version, ADR 0004).
+Dev on Windows (Git Bash / PowerShell). CI on Ubuntu + Windows (`test.yml`; its `compose` job runs the output in Docker, ADR 0006), security (`security.yml`: Trivy, TruffleHog), release (`release.yml`: binaries on a `vX.Y.Z` tag, equal to the `Cargo.toml` version, ADR 0004).
 Third-party actions are pinned to a commit SHA with the version in a comment, never to a tag (ADR 0003).
 
 ## Data flow
@@ -33,7 +34,7 @@ Third-party actions are pinned to a commit SHA with the version in a comment, ne
 
 - `src/cli/`: clap (`args.rs`), dispatch (`commands.rs`), auto-detection of the `.ath` in the current directory (`utils.rs`). `build` and `validate` call the same `compose::validate`.
 - `src/athena/error.rs`: `AthenaError` (thiserror). Parse errors = `ParseError` with line/column + suggestion. Validation errors = `ValidationError` with the services involved.
-- `src/athena/dockerfile.rs`: extracts `ARG` names from Dockerfile content. The CLI reads the `Dockerfile` next to the output file (where Compose resolves `build.context: .`) and passes its content to the generator.
+- `src/athena/dockerfile.rs`: extracts `ARG` names from Dockerfile content. The CLI reads each `Dockerfile` Compose will build (`<BUILD-CONTEXT>/Dockerfile`, relative to the output file) and passes their content, keyed by build directory, to the generator.
 - `src/main.rs` uses the lib (`use athena::…`). Integration tests mostly go through the binary (`assert_cmd`); `swarm_features_test.rs` calls the lib.
 
 ## Adding or changing a directive

@@ -39,17 +39,17 @@ pub struct DockerVolume {
 }
 
 /// The Compose file for `athena_file`, after `validate`.
-/// `dockerfile` is the content of the Dockerfile next to the output, if any:
-/// BUILD-ARGS are checked against it.
+/// `dockerfiles`: Dockerfile content by build directory (`.`, or a `BUILD-CONTEXT`), for
+/// those that exist: BUILD-ARGS are checked against them.
 ///
 /// # Errors
 ///
 /// A `ValidationError` when `validate` rejects the file, a `YamlError` if serialization fails.
 pub fn generate_docker_compose(
     athena_file: &AthenaFile,
-    dockerfile: Option<&str>,
+    dockerfiles: &BTreeMap<String, String>,
 ) -> AthenaResult<String> {
-    validate(athena_file, dockerfile)?;
+    validate(athena_file, dockerfiles)?;
     let project_name = athena_file.get_project_name();
     let network_name = athena_file.get_network_name();
 
@@ -197,18 +197,21 @@ fn build_volumes(volume_defs: &[VolumeDefinition]) -> BTreeMap<String, DockerVol
 }
 
 /// Checks shared by `build` and `validate`: unique names, known dependencies, no cycle,
-/// no host port bound twice, BUILD-ARGS declared by the Dockerfile (when there is one).
+/// no host port bound twice, BUILD-ARGS declared by the service's Dockerfile (when given).
 ///
 /// # Errors
 ///
 /// A `ValidationError` naming the services involved in the first failed check.
-pub fn validate(athena_file: &AthenaFile, dockerfile: Option<&str>) -> AthenaResult<()> {
+pub fn validate(
+    athena_file: &AthenaFile,
+    dockerfiles: &BTreeMap<String, String>,
+) -> AthenaResult<()> {
     let services = &athena_file.services.services;
     reject_duplicate_services(services)?;
     reject_unknown_dependencies(services)?;
     topological_sort_services(services)?;
     detect_port_conflicts(services)?;
-    validate_dockerfile_build_args(athena_file, dockerfile)
+    validate_dockerfile_build_args(services, dockerfiles)
 }
 
 fn reject_unknown_dependencies(services: &[Service]) -> AthenaResult<()> {
@@ -272,16 +275,15 @@ fn generate_port_suggestions(base_port: u16, count: usize) -> String {
     ports.map(|p| p.to_string()).collect::<Vec<_>>().join(", ")
 }
 
-/// BUILD-ARGS must be declared by the Dockerfile, when there is one to check against.
+/// BUILD-ARGS must be declared by the service's Dockerfile, when there is one to check against.
 fn validate_dockerfile_build_args(
-    athena_file: &AthenaFile,
-    dockerfile: Option<&str>,
+    services: &[Service],
+    dockerfiles: &BTreeMap<String, String>,
 ) -> AthenaResult<()> {
-    let Some(dockerfile) = dockerfile else {
-        return Ok(());
-    };
-    for service in &athena_file.services.services {
-        let Some(build_args) = &service.build_args else {
+    for service in services {
+        let (Some(build_args), Some(dockerfile)) =
+            (&service.build_args, dockerfiles.get(service.build_dir()))
+        else {
             continue;
         };
         let warnings = dockerfile::validate_build_args_against_dockerfile(build_args, dockerfile);
@@ -368,7 +370,7 @@ mod tests {
 
         athena_file.services.services.push(service);
 
-        let yaml = generate_docker_compose(&athena_file, None).unwrap();
+        let yaml = generate_docker_compose(&athena_file, &BTreeMap::new()).unwrap();
         assert!(!yaml.contains("version:"));
         assert!(yaml.contains("backend:"));
         assert!(yaml.contains("image: python:3.11-slim"));

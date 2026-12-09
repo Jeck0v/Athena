@@ -44,6 +44,7 @@ service_item = {
     restart_policy |
     resource_limits |
     build_args |
+    build_context |
     swarm_replicas |
     swarm_update_config |
     swarm_labels
@@ -60,6 +61,7 @@ health_check = { "HEALTH-CHECK" ~ string_value }
 restart_policy = { "RESTART-POLICY" ~ restart_value }
 resource_limits = { "RESOURCE-LIMITS" ~ "CPU" ~ string_value ~ "MEMORY" ~ string_value }
 build_args = { "BUILD-ARGS" ~ kv_pair+ }
+build_context = { "BUILD-CONTEXT" ~ string_value }
 kv_pair = { identifier ~ "=" ~ string_value }
 
 // Docker Swarm specific directives

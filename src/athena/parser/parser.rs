@@ -181,6 +181,7 @@ fn parse_service_item(pair: Pair<Rule>, service: &mut Service) -> AthenaResult<(
         Rule::restart_policy => service.restart = Some(parse_restart_policy(item)?),
         Rule::resource_limits => service.resources = Some(parse_resource_limits(item)?),
         Rule::build_args => service.build_args = Some(parse_key_values(item)?),
+        Rule::build_context => service.build_context = Some(value()?),
         _ => set_swarm_option(&mut service.swarm_config, item)?,
     }
     Ok(())

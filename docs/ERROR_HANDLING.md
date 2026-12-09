@@ -70,7 +70,7 @@ Affected services: frontend, backend, api
 Suggestion: Use different host ports, e.g., 8080, 8081, 8082
 ```
 
-**BUILD-ARGS not declared by the Dockerfile** next to the output file (skipped if there is none)
+**BUILD-ARGS not declared by the service's Dockerfile** (`<BUILD-CONTEXT>/Dockerfile`, next to the output file by default; skipped if there is none)
 ```
 Error: Validation error: BUILD-ARGS validation failed for service 'api':
 

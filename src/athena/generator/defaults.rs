@@ -65,7 +65,7 @@ pub enum Condition {
 
 #[derive(Debug, Serialize)]
 pub struct BuildConfig {
-    pub context: &'static str,
+    pub context: String,
     pub dockerfile: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub args: Option<BTreeMap<String, String>>,
@@ -236,11 +236,8 @@ pub fn compose_service(
     let defaults = service_type.defaults();
 
     ComposeService {
-        // BUILD-ARGS means build: the image, if any, is not used
-        image: service
-            .image
-            .clone()
-            .filter(|_| service.build_args.is_none()),
+        // A build directive means build: the image, if any, is not used
+        image: service.image.clone().filter(|_| !service.is_built()),
         build: build_config(service),
         ports: convert_ports(&service.ports),
         environment: convert_environment(&service.environment),
@@ -255,17 +252,14 @@ pub fn compose_service(
     }
 }
 
-/// Build from the Dockerfile when there is no image, or when BUILD-ARGS are given.
+/// Build from the Dockerfile when there is no image, or when BUILD-ARGS or BUILD-CONTEXT
+/// are given. Compose resolves the context from the compose file.
 fn build_config(service: &Service) -> Option<BuildConfig> {
-    if service.image.is_none() || service.build_args.is_some() {
-        Some(BuildConfig {
-            context: ".", // Compose resolves it from the compose file
-            dockerfile: dockerfile::DOCKERFILE,
-            args: service.build_args.clone(),
-        })
-    } else {
-        None
-    }
+    service.is_built().then(|| BuildConfig {
+        context: service.build_dir().to_string(),
+        dockerfile: dockerfile::DOCKERFILE,
+        args: service.build_args.clone(),
+    })
 }
 
 /// The map form as soon as one dependency is healthy: Compose cannot mix both forms.

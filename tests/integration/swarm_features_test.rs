@@ -1,5 +1,6 @@
 use athena::athena::generator::compose::generate_docker_compose;
 use athena::athena::parser::parser::parse_athena_file;
+use std::collections::BTreeMap;
 
 #[test]
 fn test_swarm_replicas_parsing() {
@@ -119,7 +120,7 @@ fn test_overlay_network_parsing() {
 #[test]
 fn test_complete_swarm_compose_generation() {
     let athena_file = parse_athena_file(include_str!("../fixtures/swarm_complete.ath")).unwrap();
-    let yaml = generate_docker_compose(&athena_file, None).unwrap();
+    let yaml = generate_docker_compose(&athena_file, &BTreeMap::new()).unwrap();
 
     // Verify Swarm-specific configurations in generated YAML
     for expected in [
