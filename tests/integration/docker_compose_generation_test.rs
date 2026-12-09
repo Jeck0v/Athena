@@ -25,7 +25,7 @@ fn test_simple_service_generation() {
 
     let app = &parsed["services"]["app"];
     assert_eq!(app["image"], "python:3.11-slim");
-    assert!(app["depends_on"].is_sequence());
+    assert!(app["depends_on"].is_mapping(), "database has a healthcheck");
     assert!(app["command"].is_string());
 
     let database = &parsed["services"]["database"];
@@ -66,7 +66,8 @@ fn test_complex_microservices_generation() {
     assert!(limits["memory"].is_string());
 
     let api_gateway = &services["api_gateway"];
-    assert!(strings(&api_gateway["depends_on"]).len() >= 3);
+    let dependencies = api_gateway["depends_on"].as_mapping();
+    assert!(dependencies.expect("depends_on mapping").len() >= 3);
     assert!(strings(&api_gateway["ports"]).len() >= 2);
     assert!(services["elasticsearch"]["volumes"].is_sequence());
     assert!(parsed["networks"]["complex_microservices_network"].is_mapping());
