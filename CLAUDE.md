@@ -67,3 +67,4 @@ Always these 5 places, in this order:
 - Keep the diff small: no new dependency for a few lines.
 - A notable technical decision (dependency, architecture) = an ADR in `docs/adr/`, short, from `0000-template.md` (next number).
 - `README.md` stays short (why, example, installation, usage); details go in `docs/`.
+- Any change to the generated YAML bumps `version` in `Cargo.toml` (minor if `.ath` syntax is unchanged, major if it breaks): the version is in the output header, existing files fail `build --check` until regenerated, and the release tag must match it (ADR 0004).
